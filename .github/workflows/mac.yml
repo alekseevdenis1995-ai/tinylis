@@ -1,0 +1,36 @@
+name: mac
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка
+        run: bash installer/mac.sh
+      - name: Проверка dmg
+        run: |
+          hdiutil verify dist/tinylis.dmg
+          mkdir -p "$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" dist/tinylis.dmg
+          cp -R "$RUNNER_TEMP/dmg/tinylis.app" "$RUNNER_TEMP/"
+          app=$RUNNER_TEMP/tinylis.app
+          codesign --verify --strict --verbose=2 "$app"
+          lipo -info "$app/Contents/MacOS/tinylis"
+          "$app/Contents/MacOS/tinylis" > "$RUNNER_TEMP/run.log" 2>&1 &
+          pid=$!
+          sleep 15
+          cat "$RUNNER_TEMP/run.log"
+          kill -0 $pid
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tinylis-dmg
+          path: dist/tinylis.dmg
+          if-no-files-found: ignore
+      - name: Тесты
+        if: always()
+        run: cargo test
