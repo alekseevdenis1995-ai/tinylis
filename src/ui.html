@@ -178,6 +178,8 @@
   <section id="speech" hidden>
     <h1 data-t="speech"></h1>
     <div class="row"><div><span class="name" id="l-speech" data-t="lang"></span><span class="hint" data-t="langHint"></span></div><div class="pick" data-pick="speech" role="radiogroup" aria-labelledby="l-speech"></div></div>
+    <div class="row"><label for="translate"><span class="name" data-t="translate"></span><span class="hint" id="translateHint"></span></label><select id="translate"></select></div>
+    <div class="row" id="alwaysRow"><label for="translate_always"><span class="name" data-t="always"></span><span class="hint" data-t="alwaysHint"></span></label><div class="switch"><input id="translate_always" type="checkbox" role="switch"><span></span></div></div>
     <div class="row"><label for="clean"><span class="name" data-t="clean"></span><span class="hint" data-t="cleanHint"></span></label><div class="switch"><input id="clean" type="checkbox" role="switch"><span></span></div></div>
     <div class="row"><label for="brands"><span class="name" data-t="brands"></span><span class="hint" data-t="brandsHint"></span></label><div class="switch"><input id="brands" type="checkbox" role="switch"><span></span></div></div>
     <div class="row"><label for="commands"><span class="name" data-t="commands"></span><span class="hint" data-t="commandsHint"></span></label><div class="switch"><input id="commands" type="checkbox" role="switch"><span></span></div></div>
@@ -241,7 +243,7 @@ const T = {
     toggle: 'Как записывать', hold: 'Удерживать', press: 'Нажимать',
     holdHint: 'Говоришь, пока клавиша зажата', pressHint: 'Нажми, чтобы начать, и ещё раз, чтобы закончить. Esc отменяет',
     auto: 'Запускать вместе с Windows', autoHint: 'Значок появится у часов',
-    updates: 'Обновляться самой', updatesHint: v => `Новая версия скачается с GitHub и встанет, пока тебя нет за компьютером. Сейчас ${v}`,
+    updates: 'Обновлять автоматически', updatesHint: v => `Новая версия скачается с GitHub и встанет, пока тебя нет за компьютером. Сейчас ${v}`,
     ui: 'Язык программы', try: 'Проба', tryHint: k => `Щёлкни в поле. ${k}`,
     own: 'Своя…', press1: 'Жду клавишу', bindHint: 'Нажми нужную клавишу. Esc отменяет', bindNo: 'Эта клавиша нужна для набора. Попробуй F1–F12, Insert или Pause', bindBusy: 'Эта клавиша уже занята другим действием',
     tour: 'Обучение', tourHint: 'Попробовать главное и настроить под себя', tourGo: 'Пройти',
@@ -251,6 +253,10 @@ const T = {
     s3: 'Сделай под себя', s3Text: 'Плашка видна только во время диктовки',
     s4: 'Всё готово', s4Text: 'Скажи «новая строка», чтобы перенести текст, и «удали последнее», чтобы убрать диктовку. Настройки открываются щелчком по значку у часов',
     lang: 'Язык речи', langHint: 'Имена и термины можно добавить в словарь',
+    translate: 'Переводить на', noTranslate: 'Не переводить', translateOff: 'Говоришь на одном языке, вставляется на другом',
+    translateHow: (k, hold, always) => `${hold ? `Быстро нажми ${k} два раза и на втором держи` : `Нажми ${k} два раза подряд`}: вставится ${always ? 'без перевода' : 'перевод'}`,
+    translateLoad: n => `Скачиваю язык${n ? `, ${n} МБ` : ''}. Дальше интернет не нужен`, translateFail: 'Язык не скачался. Проверь интернет и выбери его снова',
+    always: 'Переводить сразу', alwaysHint: 'Перевод с одного нажатия, а с двух текст останется как есть',
     undo: 'Убрать последнюю диктовку', undoHint: 'Работает, пока после неё ничего не нажато',
     clean: 'Убирать лишнее', cleanHint: '«Эээ», «ну», «как бы» и случайные повторы',
     brands: 'Названия латиницей', brandsHint: '«В скайпе» станет «в Skype», «на гитхабе» — «на GitHub»',
@@ -294,6 +300,10 @@ const T = {
     s3: 'Make it yours', s3Text: 'The indicator is only visible while you dictate',
     s4: 'All set', s4Text: 'Say “new line” to break the text and “delete that” to remove a dictation. Click the icon near the clock to open settings',
     lang: 'Speech language', langHint: 'Names and terms can be added to the dictionary',
+    translate: 'Translate to', noTranslate: 'Don’t translate', translateOff: 'Speak one language, insert another',
+    translateHow: (k, hold, always) => `${hold ? `Quickly press ${k} twice and hold the second time` : `Press ${k} twice in a row`} to insert ${always ? 'the original' : 'a translation'}`,
+    translateLoad: n => `Downloading the language${n ? `, ${n} MB` : ''}. After that no internet is needed`, translateFail: 'The language was not downloaded. Check the internet and pick it again',
+    always: 'Translate right away', alwaysHint: 'One press translates, two presses keep the original',
     undo: 'Remove the last dictation', undoHint: 'Works until you press anything else',
     clean: 'Drop fillers', cleanHint: '“Um”, “you know” and accidental repeats',
     brands: 'Brand names in Latin letters', brandsHint: 'In Russian speech, «в скайпе» becomes «в Skype»',
@@ -366,12 +376,13 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const post = message => window.ipc.postMessage(JSON.stringify(message));
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const STYLES = [['', 'usual'], ['dot', 'withDot'], ['nodot', 'withoutDot'], ['chat', 'chat']];
-let S = {}, keys = [], tricks = [], extra = [], step = 0, binding = null, bindSaid = {}, mics = [], open = [], missing = [], version = '', page = 'general', heardAt = 0, saveLater = 0;
+let S = {}, keys = [], tricks = [], extra = [], step = 0, binding = null, bindSaid = {}, mics = [], open = [], missing = [], langs = [], lang = { ready: true }, version = '', page = 'general', heardAt = 0, saveLater = 0;
 
 function put(name, value) {
   S[name] = value;
   render();
   post({ cmd: 'set', settings: S });
+  if (name === 'speech' || name === 'translate') post({ cmd: 'lang' });
 }
 
 function build() {
@@ -405,6 +416,7 @@ function build() {
   });
   $('key').onchange = e => put('key', e.target.value);
   $('font').onchange = e => put('font', e.target.value);
+  $('translate').onchange = e => put('translate', e.target.value);
   $('mics').onchange = e => put('mic', e.target.value);
   for (const name of ['fix', 'undo']) $(name).onchange = e => put(name, e.target.value);
   for (const name of SWITCHES) $(name).onchange = e => put(name, e.target.checked);
@@ -569,6 +581,11 @@ function render() {
   $('updatesHint').textContent = t.updatesHint(version);
   $('tryHint').textContent = t.tryHint(t.how(name([...keys, ...extra].find(k => k[0] === S.key) || keys[0]), S.toggle));
   $('font').value = S.font;
+  const to = langs.some(l => l[0] === S.translate && l[0] !== S.speech) ? S.translate : '';
+  $('translate').replaceChildren(new Option(t.noTranslate, ''), ...langs.filter(l => l[0] !== S.speech).map(l => { const n = l[S.ui === 'en' ? 2 : 1]; return new Option(n[0].toUpperCase() + n.slice(1), l[0]); }));
+  $('translate').value = to;
+  $('alwaysRow').hidden = !to;
+  translation(to);
   for (const name of SWITCHES) $(name).checked = S[name];
   const mute = S.auto_fix && missing.some(l => l === 'en' || l === (S.speech === 'uk' ? 'uk' : 'ru'));
   $('autoFixHint').textContent = mute ? t.noWords : t.autoFixHint;
@@ -585,6 +602,13 @@ function render() {
   $('micHint').classList.toggle('warn', Boolean(gone));
   hear();
   words();
+}
+
+function translation(to) {
+  const t = T[S.ui] || T.ru, key = ([...keys, ...extra].find(k => k[0] === S.key) || keys[0])[S.ui === 'en' ? 2 : 1];
+  const text = !to ? t.translateOff : lang.ready ? t.translateHow(key, !S.toggle, S.translate_always) : lang.failed ? t.translateFail : t.translateLoad(lang.got);
+  if ($('translateHint').textContent !== text) $('translateHint').textContent = text;
+  $('translateHint').classList.toggle('warn', Boolean(to && lang.failed && !lang.ready));
 }
 
 function hear() {
@@ -621,25 +645,27 @@ function save() {
   post({ cmd: 'dict', rows: [...$('words').children].map(r => [r.children[0].value, r.children[1].value]) });
 }
 
-const SWITCHES = ['clean', 'brands', 'commands', 'no_dot', 'auto_fix', 'updates'];
+const SWITCHES = ['clean', 'brands', 'commands', 'no_dot', 'auto_fix', 'updates', 'translate_always'];
 const PICKS_ACCENT = ['coral', 'blue', 'green', 'violet', 'amber'];
 // свет ложится на чёрное, поэтому цвета как в тёмной теме
 const GLOW = { coral: '#ff6b5e', blue: '#5aa9ff', green: '#4fcf8a', violet: '#b394ff', amber: '#ffb84d' };
 // отсюда страницей управляет программа
 const app = {
   init(d) {
-    ({ settings: S, keys, tricks, extra, mics, missing, version } = d);
+    ({ settings: S, keys, tricks, extra, mics, missing, langs, version } = d);
     const fonts = d.fonts.includes(S.font) ? d.fonts : [S.font, ...d.fonts];
     $('font').append(...fonts.map(f => new Option(f, f)));
     $('auto').checked = d.autostart;
     d.rows.forEach(r => addWord(...r));
     render();
+    post({ cmd: 'lang' });
     if (!S.welcomed) tour(0);
   },
   bound,
   mics(list) { if (JSON.stringify(list) !== JSON.stringify(mics)) { mics = list; heardAt = 0; render(); } },
   apps(list) { open = list; apps(); },
   history: said,
+  lang(state) { lang = state; translation($('translate').value); clearTimeout(app.l); if ($('translate').value && !state.ready && !state.failed) app.l = setTimeout(() => post({ cmd: 'lang' }), 500); },
   level(x) { $('bar').style.transform = `scaleX(${x})`; if (x > .25 && !heardAt) { heardAt = 1; hear(); } },
   autostart(on) { $('auto').checked = on; },
   flush() { if (saveLater) save(); },

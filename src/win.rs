@@ -503,8 +503,13 @@ pub fn curl() -> Command {
     curl
 }
 
+/// Папка для скачанного: её убирает удаление программы.
+pub fn cache() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("tinylis")
+}
+
 fn package() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("tinylis\\update").join(PACKAGE)
+    cache().join("update").join(PACKAGE)
 }
 
 pub fn forget_package() {
@@ -528,7 +533,7 @@ pub fn fetch(file: &update::Asset) -> bool {
     kept
 }
 
-fn sha256(data: &[u8]) -> String {
+pub fn sha256(data: &[u8]) -> String {
     let mut sum = [0u8; 32];
     let _ = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut sum) };
     sum.iter().map(|b| format!("{b:02x}")).collect()

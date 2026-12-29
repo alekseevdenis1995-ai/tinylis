@@ -15,6 +15,8 @@ pub enum Cmd {
     Start(isize),
     Stop,
     Cancel,
+    /// Клавишу быстро нажали второй раз: переключить перевод у начатой записи.
+    Translate,
 }
 
 static TX: OnceLock<Sender<Cmd>> = OnceLock::new();
@@ -25,6 +27,9 @@ static HELD: AtomicBool = AtomicBool::new(false);
 static ALONE: AtomicBool = AtomicBool::new(false);
 /// Идёт запись, начатая в режиме «нажать - нажать».
 static RECORDING: AtomicBool = AtomicBool::new(false);
+/// Выбран язык перевода, поэтому двойное нажатие что-то значит.
+static TRANSLATE: AtomicBool = AtomicBool::new(false);
+static DOUBLE: Mutex<Double> = Mutex::new(Double { down: None, tapped: None });
 
 /// Бит в коде из [`os::TRICKS`]: не отдельная клавиша, а двойное нажатие модификатора.
 pub const TWICE: u32 = 1 << 31;
@@ -47,6 +52,7 @@ pub fn init(s: &Settings) -> Receiver<Cmd> {
     TX.set(tx).ok();
     KEY.store(s.key_code(), Relaxed);
     TOGGLE.store(s.toggle, Relaxed);
+    TRANSLATE.store(s.target().is_some(), Relaxed);
     tricks(s);
     rx
 }
@@ -115,6 +121,27 @@ fn caught(code: u32, down: bool, now: Instant) -> bool {
     }
 }
 
+/// Два коротких нажатия клавиши диктовки. Второе можно держать.
+struct Double {
+    down: Option<Instant>,
+    tapped: Option<Instant>,
+}
+
+impl Double {
+    /// true - это второе нажатие подряд.
+    fn press(&mut self, now: Instant) -> bool {
+        self.down = Some(now);
+        self.tapped.take().is_some_and(|t| now - t < Duration::from_millis(400))
+    }
+
+    /// true - нажали коротко.
+    fn release(&mut self, now: Instant) -> bool {
+        let short = self.down.take().is_some_and(|d| now - d < Duration::from_millis(300));
+        self.tapped = short.then_some(now);
+        short
+    }
+}
+
 /// Разбирает нажатие или отпускание. true - другим программам его не показывать.
 pub fn pressed(code: u32, down: bool) -> bool {
     if caught(code, down, Instant::now()) {
@@ -125,9 +152,15 @@ pub fn pressed(code: u32, down: bool) -> bool {
     let fresh = code == hot && down && !HELD.swap(true, Relaxed);
     let released = code == hot && !down && HELD.swap(false, Relaxed);
     let start = || send(Cmd::Start(os::front()));
+    let translate = TRANSLATE.load(Relaxed);
+    let double = fresh && DOUBLE.lock().unwrap().press(Instant::now()) && translate;
+    let short = released && DOUBLE.lock().unwrap().release(Instant::now()) && translate;
     if TOGGLE.load(Relaxed) {
         if fresh {
-            ALONE.store(true, Relaxed);
+            ALONE.store(!double || !RECORDING.load(Relaxed), Relaxed);
+            if double && RECORDING.load(Relaxed) {
+                send(Cmd::Translate); // первое нажатие уже начало запись, второе её не кончает
+            }
         } else if released && ALONE.load(Relaxed) {
             if RECORDING.fetch_not(Relaxed) { send(Cmd::Stop) } else { start() };
         } else if down && code != hot {
@@ -139,8 +172,11 @@ pub fn pressed(code: u32, down: bool) -> bool {
         }
     } else if fresh {
         start();
+        if double {
+            send(Cmd::Translate);
+        }
     } else if released {
-        send(Cmd::Stop);
+        send(if short { Cmd::Cancel } else { Cmd::Stop }); // короткое нажатие - начало двойного, а не речь
     } else if down && code != hot && HELD.load(Relaxed) {
         send(Cmd::Cancel);
     }
@@ -353,6 +389,7 @@ pub fn apply(s: &Settings) {
         RECORDING.store(false, Relaxed);
         send(Cmd::Cancel);
     }
+    TRANSLATE.store(s.target().is_some(), Relaxed);
     tricks(s);
 }
 
@@ -425,7 +462,7 @@ mod tests {
         let press = Settings { toggle: true, ..hold.clone() };
         let (hot, other) = (hold.key_code(), 0xFFFF);
         let rx = init(&hold);
-        let got = || rx.try_iter().map(|c| if matches!(c, Cmd::Start(_)) { 's' } else if c == Cmd::Stop { 'e' } else { 'c' }).collect::<String>();
+        let got = || rx.try_iter().map(|c| if matches!(c, Cmd::Start(_)) { 's' } else if c == Cmd::Stop { 'e' } else if c == Cmd::Translate { 't' } else { 'c' }).collect::<String>();
 
         assert!(pressed(hot, true) && pressed(hot, true) && pressed(hot, false)); // с повтором, другим не видна
         assert_eq!(got(), "se");
@@ -450,5 +487,33 @@ mod tests {
         pressed(other, true);
         pressed(hot, false);
         assert_eq!(got(), "", "сочетание запись не начинает");
+
+        let tap = || {
+            pressed(hot, true);
+            pressed(hot, false);
+        };
+        apply(&Settings { translate: "en".into(), ..press });
+        (tap(), tap());
+        assert_eq!(got(), "st", "два нажатия - запись с переводом");
+        std::thread::sleep(Duration::from_millis(420));
+        tap();
+        assert_eq!(got(), "e");
+        apply(&Settings { translate: "en".into(), ..hold });
+        got();
+        std::thread::sleep(Duration::from_millis(420));
+        tap();
+        pressed(hot, true);
+        assert_eq!(got(), "scst", "первое короткое нажатие не распознаётся");
+        std::thread::sleep(Duration::from_millis(320));
+        pressed(hot, false);
+        assert_eq!(got(), "e");
+        std::thread::sleep(Duration::from_millis(420));
+        pressed(hot, true);
+        std::thread::sleep(Duration::from_millis(320));
+        pressed(hot, false);
+        pressed(hot, true);
+        assert_eq!(got(), "ses", "после фразы сразу новая фраза, без перевода");
+        pressed(hot, false);
+        apply(&Settings::default());
     }
 }

@@ -2,10 +2,11 @@
 
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 use crate::os::{self, Art, Result};
 use crate::settings::{Color, Palette, Settings};
+use crate::translate;
 
 /// Прямоугольник: слева, сверху, справа, снизу.
 pub type Rect = [f32; 4];
@@ -28,12 +29,14 @@ pub enum Status {
     Nothing,
     Copied,
     NoUndo,
+    /// Перевести нечем, вставлено как сказано.
+    Original,
 }
 
 impl Status {
     #[cfg(any(windows, test))]
-    pub const ALL: [Status; 9] =
-        [Status::Hidden, Status::Hello, Status::Listening, Status::Working, Status::Done, Status::NoMic, Status::Nothing, Status::Copied, Status::NoUndo];
+    pub const ALL: [Status; 10] =
+        [Status::Hidden, Status::Hello, Status::Listening, Status::Working, Status::Done, Status::NoMic, Status::Nothing, Status::Copied, Status::NoUndo, Status::Original];
 
     /// Значок и текст.
     fn note(self, s: &Settings) -> Option<(Icon, String)> {
@@ -42,6 +45,7 @@ impl Status {
             Status::NoMic => Some((Icon::Warn, s.say("Микрофон не найден, подключи его", "No microphone, plug one in").into())),
             Status::Nothing => Some((Icon::Warn, s.say("Не расслышал, повтори", "Didn’t catch that, try again").into())),
             Status::NoUndo => Some((Icon::Warn, s.say("Отменять нечего", "Nothing to undo").into())),
+            Status::Original => Some((Icon::Warn, s.say("Перевод не готов, вставлен оригинал", "Translation isn’t ready, inserted as spoken").into())),
             Status::Copied => Some((Icon::Paste, format!("{} {}", s.say("Окно сменилось, вставь через", "Window changed, paste with"), os::PASTE))),
             _ => None,
         }
@@ -72,7 +76,11 @@ const BAR_TIME: f32 = 0.055;
 /// Капли при распознавании: радиус средней и боковых, размах.
 const DROP: (f32, f32, f32) = (12.5, 11.5, 34.0);
 
+/// Окно, где буквы одного языка превращаются в буквы другого: ширина и шаг букв.
+const STREAM: (f32, f32) = (176.0, 17.0);
+
 static LEVEL: AtomicU32 = AtomicU32::new(0);
+static TRANSLATING: AtomicBool = AtomicBool::new(false);
 
 /// Высота столбика для куска записи, 0..1. Степень оставляет запас, чтобы громкая речь не упиралась в потолок.
 pub fn loudness(pcm: &[f32]) -> f32 {
@@ -88,8 +96,13 @@ pub fn level() -> f32 {
     f32::from_bits(LEVEL.load(Relaxed))
 }
 
-fn done_text(s: &Settings) -> &'static str {
-    s.say("Готово", "Done")
+/// Эту диктовку надо перевести.
+pub fn translating() -> bool {
+    TRANSLATING.load(Relaxed)
+}
+
+pub fn set_translating(on: bool) {
+    TRANSLATING.store(on, Relaxed);
 }
 
 /// Пружина без отскока: цель можно менять на ходу, движение не дёргается.
@@ -140,6 +153,10 @@ pub struct Scene {
     arc: Spring,
     /// Где середина света, в кругах: целое число - снизу.
     turn: f32,
+    translating: bool,
+    /// Насколько вместо времени видны буквы и сколько их уже прошло.
+    lang: Spring,
+    stream: f32,
     /// Сдвиг вбок и его скорость: плашка вздрагивает, когда нет микрофона.
     shake: (f32, f32),
 }
@@ -242,6 +259,9 @@ impl Scene {
             split: Spring::default(),
             arc: Spring::default(),
             turn: 0.0,
+            translating: false,
+            lang: Spring::default(),
+            stream: 0.0,
             shake: (0.0, 0.0),
         }
     }
@@ -272,18 +292,29 @@ impl Scene {
 
     /// Распознавание показывают капли, а не подпись.
     fn melts(&self, s: &Settings) -> bool {
-        s.glows() && self.status == Status::Working && !self.calm
+        s.glows() && self.status == Status::Working && !self.calm && !self.translating
     }
 
     /// Время записи или подпись вместо него.
     fn label(&self, s: &Settings) -> String {
         if self.unheard() {
             s.say("Тебя не слышно", "Can’t hear you").into()
+        } else if self.translating && (self.calm || !s.glows()) {
+            format!("{} → {}", s.speech().to_uppercase(), s.target().unwrap_or_default().to_uppercase())
         } else if self.status == Status::Working && self.age > 0.6 {
             s.say("Распознаю", "Transcribing").into()
         } else {
             format!("{}:{:02}", self.spoken as u32 / 60, self.spoken as u32 % 60)
         }
+    }
+
+    /// Вместо времени идут буквы, см. [`Scene::draw_stream`].
+    fn streams(&self, s: &Settings) -> bool {
+        self.translating && s.glows() && !self.calm && !self.unheard()
+    }
+
+    fn done_text(&self, s: &Settings) -> &'static str {
+        if self.translating { s.say("Переведено", "Translated") } else { s.say("Готово", "Done") }
     }
 
     pub fn step(&mut self, dt: f32, level: f32, art: &Art) {
@@ -302,6 +333,7 @@ impl Scene {
         if !shown {
             return; // содержимое не меняется, пока плашка гаснет
         }
+        self.translating = translating() && art.settings.target().is_some();
         if self.status == Status::Listening {
             self.spoken += dt;
             self.loudest = self.loudest.max(level);
@@ -323,10 +355,15 @@ impl Scene {
                 *s = Spring::at(target); // плашка появляется уже с нужным содержимым
             }
         }
+        let streams = waving && self.streams(&art.settings);
+        self.lang.go(on(streams), 0.24, dt);
+        self.stream += dt * if self.status == Status::Working { 13.0 } else { 2.0 + 7.0 * self.live.x.clamp(0.0, 1.0) };
         let width = if melts {
             0.0
+        } else if streams {
+            STREAM.0
         } else if glows && self.status == Status::Done {
-            41.0 + art.width(done_text(&art.settings)) + 20.0
+            41.0 + art.width(self.done_text(&art.settings)) + 20.0
         } else if glows && waving {
             art.width(&self.label(&art.settings)).max(36.0) + 56.0
         } else if glows {
@@ -364,6 +401,7 @@ impl Scene {
         if was_gone {
             (self.height, self.split, self.arc) = (Spring::at(height), Spring::at(on(melts)), Spring::at(arc.min(0.22)));
             self.turn = 0.0;
+            self.lang = Spring::at(on(streams));
         }
         self.cool.go(on(self.status != Status::Listening), 0.2, dt);
     }
@@ -451,17 +489,50 @@ impl Scene {
         art.clip([cx - half + 5.0, cy - r, cx + half - 5.0, cy + r]);
         let middle = |text: &str, a: f32| art.text(text, cx - art.width(text) / 2.0, cy, look.ink, a);
         if self.wave.x > 0.01 {
-            middle(&self.label(&art.settings), self.wave.x)?;
+            middle(&self.label(&art.settings), self.wave.x * (1.0 - self.lang.x * 2.0).clamp(0.0, 1.0))?;
+            self.draw_stream(art, (cx, cy), half, self.wave.x * (self.lang.x * 2.0 - 1.0).clamp(0.0, 1.0))?;
         }
         if self.note.x > 0.01 {
             middle(&self.text.1, self.note.x)?;
         }
         if self.done.x > 0.01 {
             self.draw_check(art, cx - half + 25.0, cy, look.voice, 0.12)?;
-            art.text(done_text(&art.settings), cx - half + 41.0, cy, look.ink, self.done.x)?;
+            art.text(self.done_text(&art.settings), cx - half + 41.0, cy, look.ink, self.done.x)?;
         }
         art.unclip();
         art.end()
+    }
+
+    /// Буквы языка речи плывут к середине и за светлой чертой становятся буквами языка перевода.
+    fn draw_stream(&self, art: &Art, (cx, cy): (f32, f32), half: f32, alpha: f32) -> Result<()> {
+        if alpha <= 0.0 {
+            return Ok(());
+        }
+        let Palette { ink, voice, .. } = art.look;
+        let s = &art.settings;
+        let live = if self.status == Status::Listening { self.live.x.clamp(0.0, 1.0) } else { 0.6 };
+        let sides = [s.speech(), s.target().unwrap_or_default()].map(|l| translate::letters(l).chars().collect::<Vec<_>>());
+        let reach = half - 14.0;
+        let count = (reach / STREAM.1).ceil() as i32 + 1;
+        for i in -count..=count {
+            let x = (i as f32 + self.stream.fract()) * STREAM.1;
+            let id = (self.stream as i32 - i) as usize;
+            let far = (1.0 - x.abs() / reach).clamp(0.0, 1.0);
+            let y = cy + (id as f32 * 2.4).sin() * (1.0 + 4.0 * live) * far;
+            // у самой черты буква гаснет и по другую сторону загорается уже новой
+            let light = (far * 2.2).min(1.0) * ((x.abs() - 2.0) / 7.0).clamp(0.0, 1.0) * alpha;
+            for (letters, color, seen) in [(&sides[0], ink, if x < 0.0 { 0.55 } else { 0.0 }), (&sides[1], voice, if x < 0.0 { 0.0 } else { 1.0 })] {
+                if seen * light > 0.01 && !letters.is_empty() {
+                    let letter = letters[id.wrapping_mul(7) % letters.len()].to_string();
+                    art.text(&letter, cx + x - art.width(&letter) / 2.0, y, color, seen * light)?;
+                }
+            }
+        }
+        let tall = 7.0 + 6.0 * live;
+        for (wide, bright) in [(7.0, 0.10), (4.0, 0.18), (1.6, 0.95)] {
+            art.line((cx, cy - tall), (cx, cy + tall), wide, voice, bright * alpha)?;
+        }
+        Ok(())
     }
 
     fn draw_wave(&self, art: &Art, x: f32, cy: f32) -> Result<()> {
@@ -510,7 +581,7 @@ mod tests {
 
     #[test]
     fn messages_leave_by_themselves() {
-        for (plate, status) in ["light", "wave"].into_iter().flat_map(|p| [Status::Hello, Status::Done, Status::NoMic, Status::Nothing, Status::Copied, Status::NoUndo].map(|s| (p, s))) {
+        for (plate, status) in ["light", "wave"].into_iter().flat_map(|p| [Status::Hello, Status::Done, Status::NoMic, Status::Nothing, Status::Copied, Status::NoUndo, Status::Original].map(|s| (p, s))) {
             let art = Art::plain(&Settings { plate: plate.into(), ..Settings::default() });
             let mut s = Scene::new(false);
             s.set(status, &art.settings);

@@ -382,8 +382,15 @@ mod tests {
             (Status::Hidden, 0.4),
             (Status::Copied, 1.6),
             (Status::Hidden, 0.4),
+            (Status::Listening, 3.0),
+            (Status::Working, 0.8),
+            (Status::Done, 1.1),
+            (Status::Original, 1.6),
+            (Status::Hidden, 0.4),
         ];
-        for (status, seconds) in script {
+        art.settings.translate = "en".into();
+        for (n, (status, seconds)) in script.into_iter().enumerate() {
+            overlay::set_translating(n >= 10);
             s.set(status, &art.settings);
             for f in 0..(seconds * 60.0) as usize {
                 let at = f * 16000 / 60;

@@ -5,7 +5,7 @@ use std::sync::RwLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::phrase;
+use crate::{phrase, translate};
 use crate::os::{self, EXTRA, KEYS, TRICKS};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +27,10 @@ pub struct Settings {
     pub brands: bool,
     /// Выполнять голосовые команды: «новая строка», «удали последнее».
     pub commands: bool,
+    /// Язык перевода из [`translate::LANGS`]; пусто - не переводить.
+    pub translate: String,
+    /// Переводить с одного нажатия, а с двух - нет.
+    pub translate_always: bool,
     /// Чем исправлять раскладку последнего слова, из [`TRICKS`].
     pub fix: String,
     /// Исправлять раскладку самостоятельно, на лету.
@@ -65,6 +69,8 @@ impl Default for Settings {
             clean: true,
             brands: true,
             commands: true,
+            translate: String::new(),
+            translate_always: false,
             fix: "shift2".into(),
             auto_fix: false,
             undo: os::UNDO.into(),
@@ -179,6 +185,11 @@ impl Settings {
         if ["ru", "en", "uk"].contains(&self.speech.as_str()) { &self.speech } else { "ru" }
     }
 
+    /// Язык перевода, если он выбран и отличается от языка речи.
+    pub fn target(&self) -> Option<&'static str> {
+        translate::LANGS.iter().map(|l| l.0).find(|&l| l == self.translate && l != self.speech())
+    }
+
     /// Язык, на котором пишут, кроме английского.
     pub fn native(&self) -> &'static str {
         if self.speech == "uk" { "uk" } else { "ru" }
@@ -194,9 +205,9 @@ impl Settings {
     }
 
     /// Доводит распознанное до вида, который вставится в программу `app`.
-    pub fn finish(&self, text: String, app: &str) -> String {
+    pub fn finish(&self, text: String, app: &str, translate: impl FnOnce(String) -> String) -> String {
         let text = if self.clean { phrase::clean(&text) } else { text };
-        let mut text = if self.commands { phrase::lines(&text) } else { text };
+        let mut text = translate(if self.commands { phrase::lines(&text) } else { text });
         let style = self.app(app).map_or("", |a| a.style.as_str());
         let no_dot = match style {
             "dot" => false,
@@ -272,11 +283,11 @@ mod tests {
     fn finishes_for_each_program() {
         let app = |name: &str, style: &str| App { name: name.into(), style: style.into(), no_fix: false };
         let mut s = Settings { no_dot: true, apps: vec![app("Outlook", "dot"), app("Telegram", "chat")], ..Settings::default() };
-        let cut = |s: &Settings, t: &str| s.finish(t.into(), "");
+        let cut = |s: &Settings, t: &str| s.finish(t.into(), "", |t| t);
         assert_eq!([cut(&s, "Да. Нет."), cut(&s, "Ну..."), cut(&s, "Как?")], ["Да. Нет", "Ну...", "Как?"]);
-        assert_eq!(s.finish("Да.".into(), "outlook"), "Да.");
+        assert_eq!(s.finish("Да.".into(), "outlook", |t| t), "Да.");
         s.no_dot = false;
-        assert_eq!([s.finish("Да.".into(), "telegram"), s.finish("Да.".into(), "Word")], ["да", "Да."]);
+        assert_eq!([s.finish("Да.".into(), "telegram", |t| t), s.finish("Да.".into(), "Word", |_| "Yes.".into())], ["да", "Yes."]);
         assert_eq!(cut(&s, "Раз новая строка два."), "Раз\nДва.");
         s.commands = false;
         assert_eq!(cut(&s, "Раз новая строка два."), "Раз новая строка два.");

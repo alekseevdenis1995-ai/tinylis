@@ -249,6 +249,19 @@ pub fn fetch(_file: &update::Asset) -> bool {
 
 pub fn forget_package() {}
 
+pub fn cache() -> PathBuf {
+    profile().join("tinylis")
+}
+
+pub fn sha256(data: &[u8]) -> String {
+    unsafe extern "C" {
+        fn CC_SHA256(data: *const c_void, len: u32, sum: *mut u8) -> *mut u8;
+    }
+    let mut sum = [0u8; 32];
+    unsafe { CC_SHA256(data.as_ptr().cast(), data.len() as u32, sum.as_mut_ptr()) };
+    sum.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn install() {
     let _ = Command::new("/usr/bin/open").arg("https://github.com/alekseevdenis1995-ai/tinylis/releases/latest").spawn();
 }

@@ -6,9 +6,11 @@ mod dict;
 mod history;
 mod keys;
 mod layout;
+mod marian;
 mod overlay;
 mod phrase;
 mod settings;
+mod translate;
 mod ui;
 mod update;
 #[cfg(windows)]
@@ -47,6 +49,7 @@ fn run() -> Result<(), String> {
     std::fs::create_dir_all(data()).map_err(|e| format!("{}: {e}", data().display()))?;
     let models = load()?;
     update::watch();
+    translate::prepare();
     os::run(move |rx| worker(rx, &models)).map_err(|e| e.to_string())
 }
 
@@ -73,6 +76,7 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
             Ok(Cmd::Start(target)) => target,
             Ok(_) => continue,
             Err(RecvTimeoutError::Timeout) => {
+                translate::rest();
                 update::install_if_quiet();
                 continue;
             }
@@ -103,7 +107,17 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
             show(if keys::undo() { Status::Done } else { Status::NoUndo });
             continue;
         }
-        let mut text = settings.finish(text, &os::app(target));
+        let mut original = false;
+        let mut text = settings.finish(text, &os::app(target), |text| {
+            if !overlay::translating() || text.is_empty() {
+                return text;
+            }
+            translate::text(&settings, &text).unwrap_or_else(|| {
+                original = true;
+                translate::prepare();
+                text
+            })
+        });
         if text.is_empty() {
             show(Status::Nothing);
             continue;
@@ -114,7 +128,7 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
         }
         if os::type_text(target, &text) {
             keys::inserted(target, text.chars().count());
-            show(Status::Done);
+            show(if original { Status::Original } else { Status::Done });
         } else {
             os::copy(text.trim_end());
             show(Status::Copied);
@@ -124,7 +138,9 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
 
 /// Пишет до команды «стоп». None - отмена.
 fn record(rx: &Receiver<Cmd>) -> os::Result<Option<Vec<f32>>> {
-    let mic = Mic::open(&settings::get().mic)?;
+    let s = settings::get();
+    let mic = Mic::open(&s.mic)?;
+    overlay::set_translating(s.target().is_some() && s.translate_always);
     overlay::set_level(0.0);
     show(Status::Listening);
     os::tray_recording(true);
@@ -139,6 +155,7 @@ fn record(rx: &Receiver<Cmd>) -> os::Result<Option<Vec<f32>>> {
         match rx.try_recv() {
             Ok(Cmd::Stop) => break,
             Ok(Cmd::Cancel) => return Ok(None),
+            Ok(Cmd::Translate) => overlay::set_translating(!overlay::translating()),
             _ => {}
         }
     }

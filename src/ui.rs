@@ -5,7 +5,7 @@ use wry::{WebView, WebViewBuilder};
 
 use crate::os::{self, EXTRA, KEYS, Mic, TRICKS, Window};
 use crate::settings::{self, Key, Settings};
-use crate::{dict, history, keys, overlay, update};
+use crate::{dict, history, keys, overlay, translate, update};
 
 /// Что присылает страница.
 #[derive(Deserialize)]
@@ -19,6 +19,8 @@ enum Ask {
     Meter { on: bool },
     /// Открыт список программ, нужны запущенные.
     Apps,
+    /// Скачан ли язык перевода.
+    Lang,
     History,
     Copy { text: String },
     Clear,
@@ -68,6 +70,7 @@ impl Page {
                     "missing": os::no_spelling(&["en", "ru", "uk"]),
                     "fonts": os::fonts(),
                     "mics": os::mics(),
+                    "langs": translate::LANGS.map(|l| (l.0, l.1, l.2)),
                     "rows": dict::rows(&dict::read()),
                 }));
                 os::reveal(&self.window);
@@ -79,6 +82,7 @@ impl Page {
                     self.call("fail", &format!("{}: {e}", new.say("Настройки не сохранились", "Settings were not saved")));
                 }
                 keys::apply(&new);
+                translate::prepare();
                 os::tray_recording(false); // подсказка у значка могла смениться
                 os::dress(&self.window, &new);
                 if mic_changed && self.meter.is_some() {
@@ -102,6 +106,7 @@ impl Page {
             }
             Ask::Bind { trick } => self.call("bound", &keys::bind(trick)),
             Ask::Apps => self.call("apps", &os::apps()),
+            Ask::Lang => self.call("lang", &translate::state(&settings::get())),
             Ask::History => self.call("history", &history::all()),
             Ask::Copy { text } => os::copy(&text),
             Ask::Clear => {
