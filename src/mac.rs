@@ -13,6 +13,7 @@ pub use window::{Window, dress, meter, open, reveal};
 use std::cell::{OnceCell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::process::Command;
 use std::ptr::NonNull;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -30,6 +31,7 @@ use objc2_foundation::*;
 use crate::keys::{self, Cmd, Stroke, TWICE};
 use crate::overlay::Status;
 use crate::settings::{self, Key};
+use crate::update;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -136,6 +138,11 @@ define_class!(
         fn open_settings(&self, _sender: Option<&AnyObject>) {
             open();
         }
+
+        #[unsafe(method(update:))]
+        fn update(&self, _sender: Option<&AnyObject>) {
+            update::install();
+        }
     }
 );
 
@@ -223,6 +230,33 @@ pub fn tray_recording(on: bool) {
     on_main(move || tray(on));
 }
 
+/// Файл выпуска, которым обновляется эта система.
+pub const PACKAGE: &str = "tinylis.dmg";
+
+pub fn updatable() -> bool {
+    true
+}
+
+pub fn curl() -> Command {
+    Command::new("/usr/bin/curl")
+}
+
+/// Без сертификата Apple после замены программы слетает «Универсальный доступ», поэтому сама она не обновляется:
+/// в меню появится пункт, который открывает страницу выпуска.
+pub fn fetch(_file: &update::Asset) -> bool {
+    true
+}
+
+pub fn forget_package() {}
+
+pub fn install() {
+    let _ = Command::new("/usr/bin/open").arg("https://github.com/alekseevdenis1995-ai/tinylis/releases/latest").spawn();
+}
+
+pub fn quiet() -> bool {
+    false
+}
+
 fn tray(recording: bool) {
     let mtm = main_thread();
     let s = settings::get();
@@ -243,6 +277,11 @@ fn tray(recording: bool) {
         let settings = entry(mtm, s.say("Настройки…", "Settings…"), Some(sel!(openSettings:)), ",");
         DELEGATE.with(|d| unsafe { settings.setTarget(d.get().map(|d| d.as_ref())) });
         menu.addItem(&settings);
+        if let Some(version) = update::ready() {
+            let update = entry(mtm, &format!("{} {version}", s.say("Обновить до", "Update to")), Some(sel!(update:)), "");
+            DELEGATE.with(|d| unsafe { update.setTarget(d.get().map(|d| d.as_ref())) });
+            menu.addItem(&update);
+        }
         menu.addItem(&entry(mtm, s.say("Выйти", "Quit"), Some(sel!(terminate:)), "q"));
         item.setMenu(Some(&menu));
     });

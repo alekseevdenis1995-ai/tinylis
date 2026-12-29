@@ -8,7 +8,9 @@ pub use canvas::{Art, fonts, show};
 pub use speller::{in_password, in_speller, no_spelling, spelled};
 pub use window::{Window, dress, meter, open, reveal};
 
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -22,6 +24,8 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -35,6 +39,7 @@ pub use windows::core::Result;
 use crate::keys::{self, Cmd, Stroke, TWICE};
 use crate::overlay::Status;
 use crate::settings::{self, Key};
+use crate::update;
 
 /// Клавиши на выбор: имя в файле, код Windows, подписи по-русски и по-английски.
 pub const KEYS: &[Key] = &[
@@ -113,6 +118,7 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_SETTINGS: u32 = WM_APP + 2;
 const MENU_SETTINGS: usize = 1;
 const MENU_EXIT: usize = 2;
+const MENU_UPDATE: usize = 3;
 
 fn hwnd(h: isize) -> HWND {
     HWND(h as *mut _)
@@ -202,6 +208,7 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 match menu(h) {
                     MENU_SETTINGS => open(),
                     MENU_EXIT => PostQuitMessage(0),
+                    MENU_UPDATE => update::install(),
                     _ => {}
                 }
             }
@@ -230,6 +237,9 @@ unsafe fn menu(h: HWND) -> usize {
         let s = settings::get();
         let Ok(menu) = CreatePopupMenu() else { return 0 };
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, &HSTRING::from(s.say("Настройки", "Settings")));
+        if let Some(version) = update::ready() {
+            let _ = AppendMenuW(menu, MF_STRING, MENU_UPDATE, &HSTRING::from(format!("{} {version}", s.say("Обновить до", "Update to"))));
+        }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, &HSTRING::from(s.say("Выйти", "Quit")));
         let _ = SetMenuDefaultItem(menu, 0, 1);
@@ -475,6 +485,67 @@ pub fn fix_selection(change: impl Fn(&str) -> (String, bool)) -> Option<bool> {
 /// Папка для словаря и настроек.
 pub fn profile() -> PathBuf {
     std::env::var_os("APPDATA").unwrap_or_default().into()
+}
+
+/// Файл выпуска, которым обновляется эта система.
+pub const PACKAGE: &str = "tinylis-setup.exe";
+
+/// Обновляем только то, что поставил установщик: у переносной версии и отладочной сборки его следов нет.
+pub fn updatable() -> bool {
+    std::env::current_exe().is_ok_and(|exe| exe.with_file_name("unins000.exe").is_file())
+}
+
+/// curl входит в Windows 10 с версии 1803.
+pub fn curl() -> Command {
+    let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into()));
+    let mut curl = Command::new(windows.join("System32\\curl.exe"));
+    curl.creation_flags(CREATE_NO_WINDOW.0);
+    curl
+}
+
+fn package() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("tinylis\\update").join(PACKAGE)
+}
+
+pub fn forget_package() {
+    let _ = std::fs::remove_file(package());
+}
+
+/// Скачивает установщик и сверяет его с суммой, которую назвал GitHub.
+pub fn fetch(file: &update::Asset) -> bool {
+    let to = package();
+    let same = |path: &PathBuf| std::fs::read(path).is_ok_and(|b| Some(format!("sha256:{}", sha256(&b))) == file.digest);
+    if same(&to) {
+        return true;
+    }
+    let part = to.with_extension("part");
+    let _ = std::fs::create_dir_all(to.with_file_name(""));
+    let got = update::curl(&["-o", &part.to_string_lossy(), &file.url]).is_some() && same(&part);
+    let kept = got && std::fs::rename(&part, &to).is_ok();
+    if !kept {
+        let _ = std::fs::remove_file(&part);
+    }
+    kept
+}
+
+fn sha256(data: &[u8]) -> String {
+    let mut sum = [0u8; 32];
+    let _ = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut sum) };
+    sum.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Установщик сам закроет программу и запустит новую.
+pub fn install() {
+    let _ = Command::new(package()).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/update=1"]).spawn();
+}
+
+/// Пять минут никто не трогал мышь и клавиатуру, и на экране нет фильма, игры или показа слайдов.
+pub fn quiet() -> bool {
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe {
+        let away = GetLastInputInfo(&mut last).as_bool() && GetTickCount().wrapping_sub(last.dwTime) >= 5 * 60 * 1000;
+        away && !SHQueryUserNotificationState().is_ok_and(|s| [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&s))
+    }
 }
 
 /// Язык Windows: ru, uk, en и так далее.

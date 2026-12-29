@@ -50,16 +50,23 @@ Source: "licenses.txt"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\tinylis"; Filename: "{app}\tinylis.exe"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "tinylis"; ValueData: """{app}\tinylis.exe"""; Tasks: auto
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "tinylis"; ValueData: """{app}\tinylis.exe"""; Tasks: auto; Check: not Updating
 
 [Run]
 Filename: "{app}\tinylis.exe"; Description: "{cm:LaunchProgram,tinylis}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\tinylis.exe"; Flags: nowait; Check: Updating
 
 [UninstallDelete]
 ; кэш окна настроек
 Type: filesandordirs; Name: "{localappdata}\tinylis"
 
 [Code]
+// Установщик запустила сама программа: вернуть её после замены и не трогать автозапуск, его могли выключить в настройках.
+function Updating: Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;
+
 // Просит программу закрыться, чтобы она убрала значок у часов, и завершает, если не послушалась.
 procedure CloseApp;
 var

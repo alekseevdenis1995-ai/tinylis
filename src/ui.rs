@@ -5,7 +5,7 @@ use wry::{WebView, WebViewBuilder};
 
 use crate::os::{self, EXTRA, KEYS, Mic, TRICKS, Window};
 use crate::settings::{self, Key, Settings};
-use crate::{dict, history, keys, overlay};
+use crate::{dict, history, keys, overlay, update};
 
 /// Что присылает страница.
 #[derive(Deserialize)]
@@ -60,6 +60,7 @@ impl Page {
                 let names = |keys: &[Key]| keys.iter().map(|&(id, _, ru, en)| (id, ru, en)).collect::<Vec<_>>();
                 self.call("init", &serde_json::json!({
                     "settings": settings::get(),
+                    "version": update::VERSION,
                     "autostart": os::autostart(),
                     "keys": names(KEYS),
                     "tricks": names(TRICKS),

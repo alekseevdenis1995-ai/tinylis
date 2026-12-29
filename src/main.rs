@@ -10,6 +10,7 @@ mod overlay;
 mod phrase;
 mod settings;
 mod ui;
+mod update;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
@@ -20,7 +21,7 @@ mod mac;
 use mac as os;
 
 use std::path::PathBuf;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use dict::{Dict, forms};
@@ -45,6 +46,7 @@ fn run() -> Result<(), String> {
     }
     std::fs::create_dir_all(data()).map_err(|e| format!("{}: {e}", data().display()))?;
     let models = load()?;
+    update::watch();
     os::run(move |rx| worker(rx, &models)).map_err(|e| e.to_string())
 }
 
@@ -66,8 +68,16 @@ fn load() -> Result<Models, String> {
 }
 
 fn worker(rx: Receiver<Cmd>, models: &Models) {
-    while let Ok(cmd) = rx.recv() {
-        let Cmd::Start(target) = cmd else { continue };
+    loop {
+        let target = match rx.recv_timeout(Duration::from_secs(60)) {
+            Ok(Cmd::Start(target)) => target,
+            Ok(_) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                update::install_if_quiet();
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         let recorded = record(&rx);
         keys::recording_ended();
         os::tray_recording(false);

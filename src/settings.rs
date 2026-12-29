@@ -48,6 +48,8 @@ pub struct Settings {
     pub top: bool,
     /// Идентификатор микрофона; пусто - выбранный в системе.
     pub mic: String,
+    /// Обновляться без вопросов.
+    pub updates: bool,
     /// Обучение пройдено или пропущено.
     pub welcomed: bool,
 }
@@ -74,6 +76,7 @@ impl Default for Settings {
             size: 100,
             top: false,
             mic: String::new(),
+            updates: true,
             welcomed: true,
         }
     }
