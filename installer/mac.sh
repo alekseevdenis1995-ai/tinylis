@@ -70,11 +70,7 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 
 ln -s /Applications "$stage/Applications"
-# образ иногда не собирается с первого раза: только что созданные файлы ещё занимает проверка macOS
-for try in 1 2 3 4 5; do
-  hdiutil create -volname tinylis -srcfolder "$stage" -ov -format UDZO dist/tinylis.dmg && break
-  [ $try -lt 5 ]
-  sleep 5
-done
+# размер с запасом: сам hdiutil его занижает, и файлы не помещаются. Готовый образ сжат, пустое место в нём ничего не весит
+hdiutil create -volname tinylis -srcfolder "$stage" -fs HFS+ -size 400m -ov -format UDZO dist/tinylis.dmg
 echo "Готово: dist/tinylis.dmg"
 [ -n "${CI:-}" ] || open dist/tinylis.dmg
