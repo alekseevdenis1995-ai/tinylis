@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>tinylis</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f6f7; --side: #ececee; --field: #ffffff; --line: #d9d9dd; --edge: #85858d;
+    --ink: #1d1d21; --soft: #5c5c64; --hover: rgb(0 0 0 / .055); --chosen: #e6e6ea; --on-accent: #ffffff;
+    --pill: #fcfcfb; --desk: #d5dae1; --warn: #8f5300; --bad: #b3261e;
+    --coral: #d93f31; --blue: #1f6fd6; --green: #178950; --violet: #7447d8; --amber: #a86200;
+    --out: cubic-bezier(.23, 1, .32, 1);
+  }
+  :root[data-dark] {
+    color-scheme: dark;
+    --bg: #222226; --side: #1a1a1d; --field: #2c2c31; --line: #38383e; --edge: #8a8a93;
+    --ink: #f1f0ee; --soft: #a9a9b1; --hover: rgb(255 255 255 / .07); --chosen: #46464e; --on-accent: #17171a;
+    --pill: #1b1b1f; --desk: #3a4350; --warn: #ffb84d; --bad: #ff9a90;
+    --coral: #ff6b5e; --blue: #5aa9ff; --green: #4fcf8a; --violet: #b394ff; --amber: #ffb84d;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; grid-template-columns: 208px 1fr; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 var(--font, "Segoe UI"), "Segoe UI", sans-serif; user-select: none; overflow: hidden;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .i { font: 16px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+
+  nav { background: var(--side); padding: 16px 8px; display: flex; flex-direction: column; gap: 2px; }
+  nav button {
+    display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; border: 0; border-radius: 6px;
+    background: none; text-align: left;
+  }
+  nav button:hover { background: var(--hover); }
+  nav button[aria-current] { background: var(--hover); font-weight: 600; }
+  nav button[aria-current] .i { color: var(--accent); }
+
+  main { overflow-y: auto; padding: 24px 32px 40px; }
+  section { max-width: 620px; }
+  section[hidden], .row[hidden] { display: none; }
+  h1 { margin: 0 0 12px; font-size: 22px; line-height: 1.25; font-weight: 600; }
+  .row {
+    display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 24px;
+    min-height: 64px; padding: 12px 0; border-top: 1px solid var(--line);
+  }
+  h1 + .row, .stage + .row { border-top: 0; }
+  .row > div:first-child, .name { min-width: 0; }
+  .name { display: block; font-weight: 600; }
+  .hint { display: block; color: var(--soft); font-size: 13px; text-wrap: pretty; }
+  .wide { grid-template-columns: 1fr; }
+
+  select, input[type=text], textarea {
+    background: var(--field); border: 1px solid var(--edge); border-radius: 6px; min-height: 36px; padding: 6px 10px;
+  }
+  select { width: 248px; }
+  #mics { width: 320px; }
+  textarea { width: 100%; height: 84px; resize: vertical; user-select: text; font-size: 16px; }
+  input[type=text] { width: 100%; user-select: text; }
+
+  .switch { position: relative; width: 44px; height: 24px; }
+  .switch input { position: absolute; inset: -8px 0; width: 100%; height: 40px; margin: 0; opacity: 0; }
+  .switch span { position: absolute; inset: 0; border: 1px solid var(--edge); border-radius: 12px; pointer-events: none; transition: background .15s, border-color .15s; }
+  .switch span::after {
+    content: ""; position: absolute; left: 4px; top: 4px; width: 14px; height: 14px; border-radius: 7px; background: var(--soft);
+    transition: transform .18s var(--out), background .15s;
+  }
+  .switch :checked + span { background: var(--accent); border-color: var(--accent); }
+  .switch :checked + span::after { transform: translateX(20px); background: var(--on-accent); }
+  .switch :focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .pick { display: flex; border: 1px solid var(--edge); border-radius: 6px; background: var(--field); overflow: clip; overflow-clip-margin: 5px; }
+  .pick label { position: relative; padding: 7px 14px; }
+  .pick label + label { border-left: 1px solid var(--line); }
+  .pick label:hover { background: var(--hover); }
+  .pick input, .dots input { position: absolute; inset: 0; margin: 0; opacity: 0; width: 100%; height: 100%; }
+  .pick label:has(:checked) { background: var(--chosen); box-shadow: inset 0 -3px var(--accent); font-weight: 600; }
+  .pick label:has(:focus-visible), .dots label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; }
+
+  .dots { display: flex; gap: 8px; }
+  .dots label { position: relative; width: 36px; height: 36px; border-radius: 18px; border: 2px solid transparent; display: grid; place-items: center; }
+  .dots label::before { content: ""; width: 24px; height: 24px; border-radius: 12px; background: var(--c); }
+  .dots label:has(:checked) { border-color: var(--ink); }
+
+  .stage { height: 132px; border-radius: 8px; background: var(--desk); display: grid; place-items: center; margin: 4px 0 8px; overflow: hidden; }
+  .pill {
+    display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 18px; border-radius: 22px; background: var(--pill);
+    box-shadow: 0 4px 14px rgb(0 0 0 / .22), 0 0 0 1px rgb(128 128 128 / .25); font-size: 14px; font-weight: 600;
+  }
+  .wave { display: flex; align-items: center; gap: 2.5px; height: 28px; }
+  .wave i { width: 3px; border-radius: 1.5px; background: var(--accent); animation: talk 1.1s ease-in-out infinite alternate; }
+  .pill svg { display: none; position: absolute; inset: 0; fill: none; stroke: #f4f3f0; stroke-width: 2; stroke-linecap: round; }
+  .pill[data-plate=light], .pill[data-plate=color] { position: relative; width: 92px; padding: 0; justify-content: center; background: #131316; color: #f4f3f0; }
+  .pill[data-plate=light] svg, .pill[data-plate=color] svg { display: block; }
+  .pill[data-plate=color] svg { stroke: var(--glow); }
+  .pill[data-plate=light] .wave, .pill[data-plate=color] .wave { display: none; }
+  .pill rect { --from: 12px; --to: 66px; opacity: .3; stroke-dasharray: calc(var(--k) * 40px) 200px; stroke-dashoffset: calc(var(--k) * 20px - 61px); animation: glow .9s ease-in-out infinite alternate; }
+  @keyframes glow {
+    from { stroke-dasharray: calc(var(--k) * var(--from)) 200px; stroke-dashoffset: calc(var(--k) * var(--from) / 2 - 61px); }
+    to { stroke-dasharray: calc(var(--k) * var(--to)) 200px; stroke-dashoffset: calc(var(--k) * var(--to) / 2 - 61px); }
+  }
+  @keyframes talk { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
+
+  .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 10px 0 8px; }
+  .meter i { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); transition: transform .08s linear; }
+
+  .words { display: grid; gap: 8px; }
+  .word { display: grid; grid-template-columns: 1fr 1fr 40px; gap: 8px; }
+  .head { color: var(--soft); font-size: 13px; padding: 12px 0 6px; }
+  .app { display: grid; grid-template-columns: 1fr 190px 104px 40px; gap: 8px; align-items: center; }
+  .app select { width: 100%; }
+  .app b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app .switch { justify-self: center; }
+  #addApp { margin-top: 12px; }
+  .said { display: grid; grid-template-columns: 52px 1fr auto; gap: 4px 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+  .said:first-child { border-top: 0; }
+  .said time { color: var(--soft); font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+  .said p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .plain { min-height: 36px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 6px; background: var(--field); }
+  .plain:hover { background: var(--chosen); }
+  .said .plain { margin: -8px 0; }
+  #clear { margin-top: 12px; }
+  .bind { display: flex; gap: 8px; }
+  .bind select { width: 200px; }
+  .bind .plain { min-width: 96px; }
+  .bind [data-on] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+  body[data-tour] { grid-template-columns: 1fr; }
+  body[data-tour] nav { display: none; }
+  body[data-tour] main { padding-top: 32px; padding-bottom: 0; }
+  body[data-tour] section { margin: 0 auto; }
+  #welcome h1 { margin: 2px 0 6px; font-size: 26px; }
+  #welcome .hint { margin: 0; }
+  .lead { margin: 0 0 12px; color: var(--soft); text-wrap: pretty; }
+  #borrowed .row:first-child { border-top: 0; }
+  .done { margin: 0; min-height: 22px; color: var(--accent); font-weight: 600; }
+  .steps { position: sticky; bottom: 0; background: var(--bg); display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
+  .steps .add { margin: 0; min-width: 112px; }
+  .quiet { margin-right: auto; height: 36px; padding: 0 12px 0 0; border: 0; background: none; color: var(--soft); }
+  .quiet:hover { color: var(--ink); text-decoration: underline; }
+  .drop { height: 36px; border: 0; border-radius: 6px; background: none; color: var(--soft); }
+  .drop:hover { background: var(--hover); color: var(--bad); }
+  .add { margin-top: 12px; height: 36px; padding: 0 16px; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .add:active { transform: scale(.98); }
+  .none { padding: 20px 0 8px; color: var(--soft); }
+  .warn { color: var(--warn); }
+  #fail { position: fixed; right: 24px; bottom: 24px; max-width: 380px; padding: 12px 16px; border-radius: 8px; background: var(--field); border: 1px solid var(--bad); color: var(--bad); }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main>
+  <section id="general">
+    <h1 data-t="general"></h1>
+    <div class="row"><label for="key"><span class="name" data-t="key"></span><span class="hint" data-t="keyHint"></span></label><div class="bind"><select id="key"></select><button class="plain" data-bind="key"></button></div></div>
+    <div class="row"><div><span class="name" id="l-toggle" data-t="toggle"></span><span class="hint" id="toggleHint"></span></div><div class="pick" data-pick="toggle" role="radiogroup" aria-labelledby="l-toggle"></div></div>
+    <div class="row"><label for="undo"><span class="name" data-t="undo"></span><span class="hint" data-t="undoHint"></span></label><div class="bind"><select id="undo"></select><button class="plain" data-bind="undo"></button></div></div>
+    <div class="row"><label for="auto"><span class="name" data-t="auto"></span><span class="hint" data-t="autoHint"></span></label><div class="switch"><input id="auto" type="checkbox" role="switch"><span></span></div></div>
+    <div class="row"><span class="name" id="l-ui" data-t="ui"></span><div class="pick" data-pick="ui" role="radiogroup" aria-labelledby="l-ui"></div></div>
+    <div class="row wide"><label for="try"><span class="name" data-t="try"></span><span class="hint" id="tryHint"></span></label><textarea id="try" spellcheck="false"></textarea></div>
+    <div class="row"><div><span class="name" data-t="tour"></span><span class="hint" data-t="tourHint"></span></div><button class="plain" id="tour" data-t="tourGo"></button></div>
+  </section>
+
+  <section id="welcome" hidden>
+    <p class="hint" id="stepNo"></p>
+    <h1 id="stepName"></h1>
+    <p class="lead" id="stepText"></p>
+    <div id="borrowed"></div>
+    <div class="row wide" id="practice"><label for="try2"><span class="name" data-t="try"></span><span class="hint" id="try2Hint"></span></label><textarea id="try2" spellcheck="false"></textarea></div>
+    <p class="done" id="stepDone" role="status"></p>
+    <div class="steps"><button class="quiet" id="skip" data-t="skip"></button><button class="plain" id="back" data-t="back"></button><button class="add" id="next"></button></div>
+  </section>
+
+  <section id="speech" hidden>
+    <h1 data-t="speech"></h1>
+    <div class="row"><div><span class="name" id="l-speech" data-t="lang"></span><span class="hint" data-t="langHint"></span></div><div class="pick" data-pick="speech" role="radiogroup" aria-labelledby="l-speech"></div></div>
+    <div class="row"><label for="clean"><span class="name" data-t="clean"></span><span class="hint" data-t="cleanHint"></span></label><div class="switch"><input id="clean" type="checkbox" role="switch"><span></span></div></div>
+    <div class="row"><label for="brands"><span class="name" data-t="brands"></span><span class="hint" data-t="brandsHint"></span></label><div class="switch"><input id="brands" type="checkbox" role="switch"><span></span></div></div>
+    <div class="row"><label for="commands"><span class="name" data-t="commands"></span><span class="hint" data-t="commandsHint"></span></label><div class="switch"><input id="commands" type="checkbox" role="switch"><span></span></div></div>
+    <div class="row"><label for="no_dot"><span class="name" data-t="dot"></span><span class="hint" data-t="dotHint"></span></label><div class="switch"><input id="no_dot" type="checkbox" role="switch"><span></span></div></div>
+  </section>
+
+  <section id="layout" hidden>
+    <h1 data-t="layout"></h1>
+    <div class="row"><label for="fix"><span class="name" data-t="fix"></span><span class="hint" data-t="fixHint"></span></label><div class="bind"><select id="fix"></select><button class="plain" data-bind="fix"></button></div></div>
+    <div class="row"><label for="auto_fix"><span class="name" data-t="autoFix"></span><span class="hint" id="autoFixHint"></span></label><div class="switch"><input id="auto_fix" type="checkbox" role="switch"><span></span></div></div>
+  </section>
+
+  <section id="apps" hidden>
+    <h1 data-t="apps"></h1>
+    <span class="hint" data-t="appsHint"></span>
+    <div id="appTable"><div class="app head"><span data-t="app"></span><span data-t="style"></span><span data-t="noFix"></span></div><div class="words" id="appRows"></div></div>
+    <p class="none" id="noApps" data-t="noApps"></p>
+    <select id="addApp"></select>
+  </section>
+
+  <section id="history" hidden>
+    <h1 data-t="history"></h1>
+    <span class="hint" data-t="historyHint"></span>
+    <div id="log"></div>
+    <p class="none" id="noLog" data-t="noLog"></p>
+    <button class="plain" id="clear" data-t="clear"></button>
+  </section>
+
+  <section id="look" hidden>
+    <h1 data-t="look"></h1>
+    <div class="stage" aria-hidden="true"><div class="pill" id="pill"><svg id="glow" width="92" height="44"></svg><div class="wave" id="wave"></div><span>0:07</span></div></div>
+    <div class="row"><span class="name" id="l-plate" data-t="plate"></span><div class="pick" data-pick="plate" role="radiogroup" aria-labelledby="l-plate"></div></div>
+    <div class="row"><span class="name" id="l-theme" data-t="theme"></span><div class="pick" data-pick="theme" role="radiogroup" aria-labelledby="l-theme"></div></div>
+    <div class="row"><span class="name" id="l-accent" data-t="accent"></span><div class="dots" id="accent" role="radiogroup" aria-labelledby="l-accent"></div></div>
+    <div class="row"><label for="font"><span class="name" data-t="font"></span><span class="hint" data-t="fontHint"></span></label><select id="font"></select></div>
+    <div class="row"><span class="name" id="l-size" data-t="size"></span><div class="pick" data-pick="size" role="radiogroup" aria-labelledby="l-size"></div></div>
+    <div class="row"><span class="name" id="l-top" data-t="top"></span><div class="pick" data-pick="top" role="radiogroup" aria-labelledby="l-top"></div></div>
+  </section>
+
+  <section id="mic" hidden>
+    <h1 data-t="mic"></h1>
+    <div class="row"><label for="mics"><span class="name" data-t="micPick"></span><span class="hint" id="micHint"></span></label><select id="mics"></select></div>
+    <div class="row wide"><div><span class="name" data-t="level"></span><div class="meter" aria-hidden="true"><i id="bar"></i></div><span class="hint" id="levelHint" role="status"></span></div></div>
+  </section>
+
+  <section id="dict" hidden>
+    <h1 data-t="dict"></h1>
+    <span class="hint" data-t="dictHint"></span>
+    <div id="table"><div class="word head"><span data-t="heard"></span><span data-t="write"></span></div><div class="words" id="words"></div></div>
+    <p class="none" id="none" data-t="none"></p>
+    <button class="add" id="add" data-t="add"></button>
+  </section>
+</main>
+<div id="fail" role="alert" hidden></div>
+
+<script>
+const T = {
+  ru: {
+    general: 'Общие', speech: 'Распознавание', look: 'Внешний вид', mic: 'Микрофон', dict: 'Словарь', layout: 'Раскладка', apps: 'Программы', history: 'История',
+    key: 'Клавиша диктовки', keyHint: 'Кроме Ctrl, клавиша перестанет работать в других программах',
+    toggle: 'Как записывать', hold: 'Удерживать', press: 'Нажимать',
+    holdHint: 'Говоришь, пока клавиша зажата', pressHint: 'Нажми, чтобы начать, и ещё раз, чтобы закончить. Esc отменяет',
+    auto: 'Запускать вместе с Windows', autoHint: 'Значок появится у часов',
+    ui: 'Язык программы', try: 'Проба', tryHint: k => `Щёлкни в поле. ${k}`,
+    own: 'Своя…', press1: 'Жду клавишу', bindHint: 'Нажми нужную клавишу. Esc отменяет', bindNo: 'Эта клавиша нужна для набора. Попробуй F1–F12, Insert или Pause', bindBusy: 'Эта клавиша уже занята другим действием',
+    tour: 'Обучение', tourHint: 'Попробовать главное и настроить под себя', tourGo: 'Пройти',
+    step: (n, all) => `Шаг ${n} из ${all}`, skip: 'Пропустить обучение', back: 'Назад', next: 'Дальше', finish: 'Готово',
+    s1: 'Говори, а не печатай', s1Text: 'Текст появится там, где стоит курсор: в чате, письме, документе', s1Done: 'Получилось. Так работает в любой программе',
+    s2: 'Забудь про чужую раскладку', s2Text: 'Набрал не на том языке — исправь слово одной клавишей', s2Hint: k => `Набери ghbdtn и нажми: ${k}`, s2Done: 'Исправлено. Раскладка тоже переключилась',
+    s3: 'Сделай под себя', s3Text: 'Плашка видна только во время диктовки',
+    s4: 'Всё готово', s4Text: 'Скажи «новая строка», чтобы перенести текст, и «удали последнее», чтобы убрать диктовку. Настройки открываются щелчком по значку у часов',
+    lang: 'Язык речи', langHint: 'Имена и термины можно добавить в словарь',
+    undo: 'Убрать последнюю диктовку', undoHint: 'Работает, пока после неё ничего не нажато',
+    clean: 'Убирать лишнее', cleanHint: '«Эээ», «ну», «как бы» и случайные повторы',
+    brands: 'Названия латиницей', brandsHint: '«В скайпе» станет «в Skype», «на гитхабе» — «на GitHub»',
+    commands: 'Команды голосом', commandsHint: '«Новая строка» и «новый абзац» переносят текст, «удали последнее» убирает прошлую диктовку',
+    fix: 'Исправить слово', fixHint: 'Если набрано не в той раскладке: ghbdtn станет «привет». Действует на последнее слово или на выделенный текст',
+    autoFix: 'Исправлять на лету', autoFixHint: 'Слово заменится после пробела, если оно есть в словаре. Повтори клавишу исправления, чтобы вернуть как было. Пароли и редакторы кода не трогаю',
+    noWords: 'В системе нет словаря для проверки слов. Добавь этот язык в настройках системы',
+    appsHint: 'Свои правила для отдельных программ. «Как в чате» — с маленькой буквы и без точки в конце', app: 'Программа', style: 'Как писать', noFix: 'Без автораскладки',
+    noApps: 'Пока для всех программ правила одинаковые', addApp: 'Добавить программу…',
+    usual: 'Как обычно', withDot: 'С точкой в конце', withoutDot: 'Без точки в конце', chat: 'Как в чате',
+    historyHint: 'Последние 50 диктовок. Хранятся только в памяти и исчезают после выхода из программы', noLog: 'Здесь появится то, что ты надиктуешь',
+    copy: 'Скопировать', copied: 'Скопировано', clear: 'Очистить историю',
+    dot: 'Убирать точку в конце', dotHint: 'Как обычно пишут в чатах. Вопросительный знак и многоточие останутся',
+    plate: 'Вид плашки', whiteGlow: 'Белый свет', colorGlow: 'Цветной свет', wave: 'Волна',
+    theme: 'Тема', auto_: 'Как в Windows', light: 'Светлая', dark: 'Тёмная', accent: 'Цвет',
+    coral: 'Коралловый', blue: 'Синий', green: 'Зелёный', violet: 'Фиолетовый', amber: 'Янтарный',
+    font: 'Шрифт', fontHint: 'Для плашки и этого окна', size: 'Размер плашки', small: 'Меньше', normal: 'Обычный', big: 'Больше',
+    top: 'Место плашки', bottom: 'Внизу экрана', above: 'Вверху экрана',
+    micPick: 'Откуда писать звук', micDefault: 'Как в Windows', micGone: 'Отключён',
+    micHint: 'Если отключить выбранный, запись пойдёт с основного', micGoneHint: 'Выбранный микрофон отключён, пишу с основного',
+    level: 'Проверка', levelHint: 'Скажи что-нибудь: полоска должна двигаться', levelOk: 'Микрофон тебя слышит',
+    noMic: 'Микрофонов нет. Подключи любой, он появится сам',
+    dictHint: 'Имена, названия и термины, которые распознаются неверно. Пиши в именительном падеже, остальные добавятся сами',
+    heard: 'Как слышится', write: 'Как писать, если иначе', none: 'Пока пусто. Добавь имя коллеги или название проекта',
+    add: 'Добавить слово', drop: w => `Удалить «${w}»`,
+    how: (k, t) => `${t ? 'Нажми' : 'Зажми'} ${k} и говори`,
+  },
+  en: {
+    general: 'General', speech: 'Recognition', look: 'Appearance', mic: 'Microphone', dict: 'Dictionary', layout: 'Layout', apps: 'Programs', history: 'History',
+    key: 'Dictation key', keyHint: 'Except for Ctrl, the key stops working in other programs',
+    toggle: 'How to record', hold: 'Hold', press: 'Press',
+    holdHint: 'Speak while the key is down', pressHint: 'Press to start, press again to finish. Esc cancels',
+    auto: 'Start with Windows', autoHint: 'The icon appears next to the clock',
+    ui: 'Program language', try: 'Try it', tryHint: k => `Click the field. ${k}`,
+    own: 'Other…', press1: 'Press a key', bindHint: 'Press the key you want. Esc cancels', bindNo: 'This key is needed for typing. Try F1–F12, Insert or Pause', bindBusy: 'This key is already used for something else',
+    tour: 'Introduction', tourHint: 'Try the main things and set them up', tourGo: 'Start',
+    step: (n, all) => `Step ${n} of ${all}`, skip: 'Skip', back: 'Back', next: 'Next', finish: 'Done',
+    s1: 'Speak instead of typing', s1Text: 'The text appears at the cursor: in a chat, an email or a document', s1Done: 'It works. The same goes for any program',
+    s2: 'Fix the wrong layout', s2Text: 'Typed with the wrong layout on? One key fixes the word', s2Hint: k => `Type ghbdtn, then press: ${k}`, s2Done: 'Fixed, and the layout is switched too',
+    s3: 'Make it yours', s3Text: 'The indicator is only visible while you dictate',
+    s4: 'All set', s4Text: 'Say “new line” to break the text and “delete that” to remove a dictation. Click the icon near the clock to open settings',
+    lang: 'Speech language', langHint: 'Names and terms can be added to the dictionary',
+    undo: 'Remove the last dictation', undoHint: 'Works until you press anything else',
+    clean: 'Drop fillers', cleanHint: '“Um”, “you know” and accidental repeats',
+    brands: 'Brand names in Latin letters', brandsHint: 'In Russian speech, «в скайпе» becomes «в Skype»',
+    commands: 'Voice commands', commandsHint: '“New line” and “new paragraph” break the text, “delete that” removes the previous dictation',
+    fix: 'Fix a word', fixHint: 'For text typed in the wrong layout: ghbdtn becomes «привет». Works on the last word or the selected text',
+    autoFix: 'Fix as you type', autoFixHint: 'A word is replaced after a space if the dictionary knows it. Use the fix key again to get it back. Passwords and code editors are left alone',
+    noWords: 'The system has no spelling dictionary for this. Add the language in system settings',
+    appsHint: 'Separate rules for particular programs. “Like in a chat” means lowercase and no final period', app: 'Program', style: 'How to write', noFix: 'No auto layout',
+    noApps: 'For now, all programs follow the same rules', addApp: 'Add a program…',
+    usual: 'As usual', withDot: 'With a final period', withoutDot: 'Without a final period', chat: 'Like in a chat',
+    historyHint: 'The last 50 dictations. They are kept in memory only and disappear when the program quits', noLog: 'What you dictate will show up here',
+    copy: 'Copy', copied: 'Copied', clear: 'Clear history',
+    dot: 'Drop the final period', dotHint: 'The way people write in chats. Question marks and ellipses stay',
+    plate: 'Indicator style', whiteGlow: 'White glow', colorGlow: 'Color glow', wave: 'Wave',
+    theme: 'Theme', auto_: 'Same as Windows', light: 'Light', dark: 'Dark', accent: 'Color',
+    coral: 'Coral', blue: 'Blue', green: 'Green', violet: 'Violet', amber: 'Amber',
+    font: 'Font', fontHint: 'For the indicator and this window', size: 'Indicator size', small: 'Smaller', normal: 'Normal', big: 'Larger',
+    top: 'Indicator position', bottom: 'Bottom of screen', above: 'Top of screen',
+    micPick: 'Record from', micDefault: 'Same as Windows', micGone: 'Unplugged',
+    micHint: 'If it is unplugged, the default one is used', micGoneHint: 'The chosen microphone is unplugged, using the default one',
+    level: 'Check', levelHint: 'Say something: the bar should move', levelOk: 'The microphone can hear you',
+    noMic: 'No microphones. Plug one in and it will show up here',
+    dictHint: 'Names, titles and terms that come out wrong',
+    heard: 'Sounds like', write: 'Write as, if different', none: 'Nothing here yet. Add a colleague’s name or a project title',
+    add: 'Add a word', drop: w => `Delete “${w}”`,
+    how: (k, t) => `${t ? 'Press' : 'Hold'} ${k} and speak`,
+  },
+};
+const MAC = navigator.platform.startsWith('Mac');
+if (MAC) {
+  Object.assign(T.ru, {
+    keyHint: 'Кроме ⌥, ⌘ и ⌃, клавиша перестанет работать в других программах', auto: 'Запускать при входе', autoHint: 'Значок появится в строке меню',
+    auto_: 'Как в macOS', micDefault: 'Как в macOS', bindNo: 'Эта клавиша нужна для набора. Попробуй F1–F12',
+    s4Text: T.ru.s4Text.replace('у часов', 'в строке меню'),
+  });
+  Object.assign(T.en, {
+    keyHint: 'Except for ⌥, ⌘ and ⌃, the key stops working in other programs', auto: 'Start at login', autoHint: 'The icon appears in the menu bar',
+    auto_: 'Same as macOS', micDefault: 'Same as macOS', bindNo: 'This key is needed for typing. Try F1–F12',
+    s4Text: T.en.s4Text.replace('near the clock', 'in the menu bar'),
+  });
+}
+// на macOS нет шрифта со значками Windows
+const DRAWN = {
+  general: 'M3 5h7m4 0h3M3 10h2m4 0h8M3 15h8m4 0h2M12 3v4M7 8v4M13 13v4', speech: 'M3 16 7.500 4 12 16M4.500 12h6M14 7h4m-2-2v2c0 3-1 5-3 6m1-4c1 2 2 3 4 4',
+  look: 'M10 3a7 7 0 1 0 0 14c1.500 0 1.500-1 1-2-.6-1.500.3-2.500 1.500-2.500H15c1.500 0 2-1 2-2.500a7 7 0 0 0-7-7ZM6.500 9h.01M9 6.500h.01M12.500 7h.01',
+  mic: 'M10 3a2.500 2.500 0 0 0-2.500 2.500v4a2.500 2.500 0 0 0 5 0v-4A2.500 2.500 0 0 0 10 3ZM5 9.500a5 5 0 0 0 10 0M10 14.500V17M7.500 17h5',
+  layout: 'M2.500 5.500h15v9h-15zM5.500 8.500h.01M8.500 8.500h.01M11.500 8.500h.01M14.500 8.500h.01M6.500 11.500h7', apps: 'M3.500 3.500h5v5h-5zM11.500 3.500h5v5h-5zM3.500 11.500h5v5h-5zM11.500 11.500h5v5h-5z',
+  history: 'M4 6.500A7 7 0 1 1 3 10M3.500 3v4h4M10 6.500V10l2.500 2',
+  dict: 'M5 3h10v14H6.500A1.500 1.500 0 0 1 5 15.500V3ZM5 15.500A1.500 1.500 0 0 1 6.500 14H15M8 6.500h4', drop: 'M4 6h12M8 6V4h4v2M6 6l.7 11h6.600L14 6M9 9v5M11 9v5',
+};
+function icon(name, glyph) {
+  const e = el('span', { className: 'i', ariaHidden: 'true', textContent: MAC ? '' : glyph });
+  if (MAC) e.innerHTML = `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${DRAWN[name]}"/></svg>`;
+  return e;
+}
+const PAGES = { general: '\uE713', speech: '\uE8C1', layout: '\uE765', apps: '\uE71D', history: '\uE81C', look: '\uE790', mic: '\uE720', dict: '\uE82D' };
+const PICKS = {
+  plate: [['light', 'whiteGlow'], ['color', 'colorGlow'], ['wave', 'wave']],
+  toggle: [[false, 'hold'], [true, 'press']],
+  ui: [['ru', '=Русский'], ['en', '=English']],
+  speech: [['ru', '=Русский'], ['en', '=English'], ['uk', '=Українська']],
+  theme: [['auto', 'auto_'], ['light', 'light'], ['dark', 'dark']],
+  size: [[85, 'small'], [100, 'normal'], [130, 'big']],
+  top: [[false, 'bottom'], [true, 'above']],
+};
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const post = message => window.ipc.postMessage(JSON.stringify(message));
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const STYLES = [['', 'usual'], ['dot', 'withDot'], ['nodot', 'withoutDot'], ['chat', 'chat']];
+let S = {}, keys = [], tricks = [], extra = [], step = 0, binding = null, bindSaid = {}, mics = [], open = [], missing = [], page = 'general', heardAt = 0, saveLater = 0;
+
+function put(name, value) {
+  S[name] = value;
+  render();
+  post({ cmd: 'set', settings: S });
+}
+
+function build() {
+  for (const [id, glyph] of Object.entries(PAGES)) {
+    const b = el('button', { onclick: () => go(id) }, icon(id, glyph), el('span'));
+    b.dataset.page = id;
+    $('nav').append(b);
+  }
+  for (const box of document.querySelectorAll('[data-pick]')) {
+    const name = box.dataset.pick;
+    for (const [value, text] of PICKS[name]) {
+      const input = el('input', { type: 'radio', name, onchange: () => put(name, value) });
+      input.dataset.value = value;
+      const span = el('span', { textContent: text[0] === '=' ? text.slice(1) : '' });
+      if (text[0] !== '=') span.dataset.t = text;
+      box.append(el('label', {}, input, span));
+    }
+  }
+  for (const name of ['coral', 'blue', 'green', 'violet', 'amber']) {
+    const input = el('input', { type: 'radio', name: 'accent', onchange: () => put('accent', name) });
+    input.dataset.value = name;
+    const label = el('label', {}, input);
+    label.style.setProperty('--c', `var(--${name})`);
+    $('accent').append(label);
+  }
+  $('glow').innerHTML = [1, .85, .7, .55, .4, .25].map(k => `<rect style="--k:${k}" x="2.5" y="2.5" width="87" height="39" rx="19.5" pathLength="100"/>`).join('');
+  [.2, .35, .7, 1, .8, .9, .6, .3, .5, .85, 1, .75, .4, .25, .6, .9, .7, .4].forEach((h, i) => {
+    const bar = el('i');
+    bar.style.cssText = `height:${h * 28}px;animation-delay:${-i * 173 % 1100}ms`;
+    $('wave').append(bar);
+  });
+  $('key').onchange = e => put('key', e.target.value);
+  $('font').onchange = e => put('font', e.target.value);
+  $('mics').onchange = e => put('mic', e.target.value);
+  for (const name of ['fix', 'undo']) $(name).onchange = e => put(name, e.target.value);
+  for (const name of SWITCHES) $(name).onchange = e => put(name, e.target.checked);
+  $('addApp').onchange = e => { const name = e.target.value; put('apps', [...S.apps, { name, style: '', no_fix: false }]); $('appRows').lastChild.querySelector('select').focus(); };
+  $('clear').onclick = () => post({ cmd: 'clear' });
+  onfocus = () => refresh();
+  for (const b of document.querySelectorAll('[data-bind]')) b.onclick = () => { bindSaid = {}; binding = binding === b.dataset.bind ? null : b.dataset.bind; render(); if (binding) wait(); };
+  $('tour').onclick = () => tour(0);
+  $('skip').onclick = leave;
+  $('back').onclick = () => tour(step - 1);
+  $('next').onclick = () => step < STEPS.length - 1 ? tour(step + 1) : leave();
+  $('try').addEventListener('input', praise);
+  $('try2').oninput = praise;
+  $('auto').onchange = e => post({ cmd: 'autostart', on: e.target.checked });
+  $('add').onclick = () => { addWord('', ''); $('words').lastChild.firstChild.focus(); };
+  systemDark.onchange = render;
+  oncontextmenu = e => { if (!e.target.matches('input[type=text], textarea')) e.preventDefault(); };
+}
+
+function go(id) {
+  page = id;
+  binding = null;
+  bindSaid = {};
+  for (const s of document.querySelectorAll('section')) s.hidden = s.id !== id;
+  document.querySelector('main').scrollTop = 0;
+  heardAt = 0;
+  render();
+  post({ cmd: 'meter', on: id === 'mic' });
+  refresh();
+}
+
+// Шаги обучения показывают те же строки настроек: на время переносим их сюда, потом возвращаем
+const STEPS = [
+  { rows: ['key', 'l-toggle', 'try', 'bar'], done: () => $('try').value.trim().length > 5 },
+  { rows: ['fix', 'auto_fix'], done: () => /привет/i.test($('try2').value) },
+  { rows: ['pill', 'l-plate', 'l-theme', 'l-accent', 'l-top', 'l-ui'] },
+  { rows: ['undo', 'auto', 'brands'] },
+];
+let homes = [];
+
+function giveBack() {
+  for (const [row, mark] of homes) mark.replaceWith(row);
+  homes = [];
+}
+
+function tour(n) {
+  giveBack();
+  step = n;
+  for (const id of STEPS[n].rows) {
+    const row = $(id).closest('.row, .stage'), mark = document.createComment('');
+    row.replaceWith(mark);
+    homes.push([row, mark]);
+    $('borrowed').append(row);
+  }
+  document.body.toggleAttribute('data-tour', true);
+  $('practice').hidden = n !== 1;
+  go('welcome');
+  post({ cmd: 'meter', on: n === 0 });
+  (n === 0 ? $('try') : n === 1 ? $('try2') : $('next')).focus({ preventScroll: true });
+}
+
+function leave() {
+  giveBack();
+  document.body.toggleAttribute('data-tour', false);
+  put('welcomed', true);
+  go('general');
+}
+
+function praise() {
+  const t = T[S.ui] || T.ru, text = page === 'welcome' && STEPS[step].done?.() ? t[`s${step + 1}Done`] : '';
+  if ($('stepDone').textContent !== text) $('stepDone').textContent = text;
+}
+
+// спрашиваем, пока ждём: если окно закроют, клавиатура освободится сама
+function wait() {
+  if (binding) post({ cmd: 'bind', trick: binding !== 'key' });
+}
+
+function bound(name) {
+  if (!binding) return;
+  if (!name) return void setTimeout(wait, 100);
+  const what = binding, busy = ['key', 'fix', 'undo'].some(x => x !== what && S[x] === name);
+  binding = null;
+  if (name === 'no' || busy) bindSaid = { [what]: busy ? 'bindBusy' : 'bindNo' };
+  else if (name !== 'esc') return put(what, name);
+  render();
+}
+
+// пока окно открыто, список программ и история меняются
+function refresh() {
+  if (page === 'history' || page === 'apps') post({ cmd: page });
+}
+
+function apps() {
+  const t = T[S.ui] || T.ru;
+  $('appRows').replaceChildren(...S.apps.map((a, i) => {
+    const change = (name, value) => put('apps', S.apps.map((x, j) => j === i ? { ...x, [name]: value } : x));
+    const style = el('select', { ariaLabel: `${t.style}: ${a.name}`, onchange: e => { change('style', e.target.value); $('appRows').children[i].querySelector('select').focus(); } }, ...STYLES.map(([id, text]) => new Option(t[text], id, false, id === a.style)));
+    const off = el('input', { type: 'checkbox', role: 'switch', checked: a.no_fix, ariaLabel: `${t.noFix}: ${a.name}`, onchange: e => { change('no_fix', e.target.checked); $('appRows').children[i].querySelector('input').focus(); } });
+    const drop = el('button', { className: 'drop', ariaLabel: t.drop(a.name), title: t.drop(a.name), onclick: () => { put('apps', S.apps.filter((_, j) => j !== i)); $('addApp').focus(); } }, icon('drop', '\uE74D'));
+    return el('div', { className: 'app' }, el('b', { textContent: a.name, title: a.name }), style, el('div', { className: 'switch' }, off, el('span')), drop);
+  }));
+  $('appTable').hidden = !S.apps.length;
+  $('noApps').hidden = S.apps.length > 0;
+  const free = open.filter(n => !S.apps.some(a => a.name.toLowerCase() === n.toLowerCase()));
+  $('addApp').replaceChildren(new Option(t.addApp, '', true, true), ...free.map(n => new Option(n, n)));
+  $('addApp').options[0].disabled = true;
+}
+
+function said(list) {
+  const t = T[S.ui] || T.ru;
+  $('log').replaceChildren(...list.map(([at, text]) => {
+    const copy = el('button', { className: 'plain', textContent: t.copy });
+    copy.onclick = () => { post({ cmd: 'copy', text }); copy.textContent = t.copied; setTimeout(() => copy.textContent = t.copy, 1500); };
+    return el('div', { className: 'said' }, el('time', { textContent: new Date(at).toLocaleTimeString(S.ui, { hour: '2-digit', minute: '2-digit' }) }), el('p', { textContent: text }), copy);
+  }));
+  $('noLog').hidden = list.length > 0;
+  $('clear').hidden = !list.length;
+}
+
+function render() {
+  const t = T[S.ui] || T.ru, root = document.documentElement;
+  root.lang = S.ui;
+  root.toggleAttribute('data-dark', S.theme === 'dark' || S.theme !== 'light' && systemDark.matches);
+  const accent = PICKS_ACCENT.includes(S.accent) ? S.accent : 'coral';
+  root.style.setProperty('--accent', `var(--${accent})`);
+  root.style.setProperty('--font', S.font === 'System' ? 'system-ui' : JSON.stringify(S.font));
+  for (const e of document.querySelectorAll('[data-t]')) e.textContent = t[e.dataset.t];
+  for (const b of $('nav').children) {
+    b.lastChild.textContent = t[b.dataset.page];
+    b.ariaCurrent = b.dataset.page === page ? 'page' : null;
+  }
+  for (const r of document.querySelectorAll('[type=radio]')) r.checked = r.dataset.value === String(r.name === 'accent' ? accent : S[r.name]);
+  for (const r of $('accent').querySelectorAll('input')) r.ariaLabel = r.parentNode.title = t[r.dataset.value];
+
+  const name = k => k[S.ui === 'en' ? 2 : 1];
+  // одна клавиша - одно действие
+  const list = (id, all) => {
+    all = [...all, ...extra.filter(k => k[0] === S[id] && !all.some(a => a[0] === k[0]))];
+    const taken = ['key', 'fix', 'undo'].filter(x => x !== id).map(x => S[x]);
+    $(id).replaceChildren(...all.map(k => Object.assign(new Option(name(k)[0].toUpperCase() + name(k).slice(1), k[0], false, k[0] === S[id]), { disabled: k[0] !== 'off' && taken.includes(k[0]) })));
+  };
+  list('key', keys);
+  list('fix', tricks);
+  list('undo', tricks);
+  for (const b of document.querySelectorAll('[data-bind]')) {
+    const id = b.dataset.bind, on = binding === id, hint = $(id).closest('.row').querySelector('.hint');
+    b.textContent = on ? t.press1 : t.own;
+    b.toggleAttribute('data-on', on);
+    hint.textContent = on ? t.bindHint : bindSaid[id] ? t[bindSaid[id]] : t[hint.dataset.t];
+    hint.classList.toggle('warn', Boolean(bindSaid[id]));
+  }
+  $('stepNo').textContent = t.step(step + 1, STEPS.length);
+  $('stepName').textContent = t[`s${step + 1}`];
+  $('stepText').textContent = t[`s${step + 1}Text`];
+  $('try2Hint').textContent = t.s2Hint(name([...tricks, ...extra].find(k => k[0] === S.fix) || tricks[0]));
+  $('next').textContent = step < STEPS.length - 1 ? t.next : t.finish;
+  $('back').hidden = !step;
+  $('skip').hidden = step === STEPS.length - 1;
+  praise();
+  $('toggleHint').textContent = S.toggle ? t.pressHint : t.holdHint;
+  $('tryHint').textContent = t.tryHint(t.how(name([...keys, ...extra].find(k => k[0] === S.key) || keys[0]), S.toggle));
+  $('font').value = S.font;
+  for (const name of SWITCHES) $(name).checked = S[name];
+  const mute = S.auto_fix && missing.some(l => l === 'en' || l === (S.speech === 'uk' ? 'uk' : 'ru'));
+  $('autoFixHint').textContent = mute ? t.noWords : t.autoFixHint;
+  $('autoFixHint').classList.toggle('warn', mute);
+  apps();
+  $('pill').style.zoom = S.size / 100;
+  $('pill').dataset.plate = S.plate;
+  $('pill').style.setProperty('--glow', GLOW[accent]);
+
+  const gone = S.mic && !mics.some(m => m[0] === S.mic);
+  $('mics').replaceChildren(new Option(t.micDefault, ''), ...mics.map(m => new Option(m[1], m[0])), ...(gone ? [new Option(t.micGone, S.mic)] : []));
+  $('mics').value = S.mic;
+  $('micHint').textContent = gone ? t.micGoneHint : t.micHint;
+  $('micHint').classList.toggle('warn', Boolean(gone));
+  hear();
+  words();
+}
+
+function hear() {
+  const t = T[S.ui] || T.ru, text = !mics.length ? t.noMic : heardAt ? t.levelOk : t.levelHint;
+  if ($('levelHint').textContent !== text) $('levelHint').textContent = text;
+  $('levelHint').classList.toggle('warn', !mics.length);
+}
+
+function addWord(from, to) {
+  const a = el('input', { type: 'text', value: from, spellcheck: false }), b = el('input', { type: 'text', value: to, spellcheck: false });
+  const drop = el('button', { className: 'drop' }, icon('drop', '\uE74D'));
+  const row = el('div', { className: 'word' }, a, b, drop);
+  drop.onclick = () => { const next = row.nextSibling || row.previousSibling; row.remove(); (next ? next.firstChild : $('add')).focus(); words(); save(); };
+  row.oninput = () => { words(); clearTimeout(saveLater); saveLater = setTimeout(save, 400); };
+  row.onkeydown = e => { if (e.key === 'Enter' && e.target !== drop) $('add').click(); };
+  $('words').append(row);
+  words();
+}
+
+function words() {
+  const t = T[S.ui] || T.ru, rows = [...$('words').children];
+  for (const r of rows) {
+    r.children[0].ariaLabel = t.heard;
+    r.children[1].ariaLabel = t.write;
+    r.children[2].ariaLabel = r.children[2].title = t.drop(r.children[0].value);
+  }
+  $('table').hidden = !rows.length;
+  $('none').hidden = rows.length > 0;
+}
+
+function save() {
+  clearTimeout(saveLater);
+  saveLater = 0;
+  post({ cmd: 'dict', rows: [...$('words').children].map(r => [r.children[0].value, r.children[1].value]) });
+}
+
+const SWITCHES = ['clean', 'brands', 'commands', 'no_dot', 'auto_fix'];
+const PICKS_ACCENT = ['coral', 'blue', 'green', 'violet', 'amber'];
+// свет ложится на чёрное, поэтому цвета как в тёмной теме
+const GLOW = { coral: '#ff6b5e', blue: '#5aa9ff', green: '#4fcf8a', violet: '#b394ff', amber: '#ffb84d' };
+// отсюда страницей управляет программа
+const app = {
+  init(d) {
+    ({ settings: S, keys, tricks, extra, mics, missing } = d);
+    const fonts = d.fonts.includes(S.font) ? d.fonts : [S.font, ...d.fonts];
+    $('font').append(...fonts.map(f => new Option(f, f)));
+    $('auto').checked = d.autostart;
+    d.rows.forEach(r => addWord(...r));
+    render();
+    if (!S.welcomed) tour(0);
+  },
+  bound,
+  mics(list) { if (JSON.stringify(list) !== JSON.stringify(mics)) { mics = list; heardAt = 0; render(); } },
+  apps(list) { open = list; apps(); },
+  history: said,
+  level(x) { $('bar').style.transform = `scaleX(${x})`; if (x > .25 && !heardAt) { heardAt = 1; hear(); } },
+  autostart(on) { $('auto').checked = on; },
+  flush() { if (saveLater) save(); },
+  fail(text) { $('fail').textContent = text; $('fail').hidden = false; clearTimeout(app.t); app.t = setTimeout(() => $('fail').hidden = true, 6000); },
+};
+build();
+post({ cmd: 'ready' });
+</script>
+</body>
+</html>

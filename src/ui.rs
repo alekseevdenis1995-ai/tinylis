@@ -1,0 +1,124 @@
+//! Окно настроек: страница ui.html во встроенном браузере системы. Само окно создаёт `os`.
+
+use serde::{Deserialize, Serialize};
+use wry::{WebView, WebViewBuilder};
+
+use crate::os::{self, EXTRA, KEYS, Mic, TRICKS, Window};
+use crate::settings::{self, Key, Settings};
+use crate::{dict, history, keys, overlay};
+
+/// Что присылает страница.
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum Ask {
+    Ready,
+    Set { settings: Settings },
+    Autostart { on: bool },
+    Dict { rows: Vec<(String, String)> },
+    /// Показывать громкость: открыта страница микрофона.
+    Meter { on: bool },
+    /// Открыт список программ, нужны запущенные.
+    Apps,
+    History,
+    Copy { text: String },
+    Clear,
+    /// Окно ждёт клавишу для диктовки или (`trick`) для исправления и отмены.
+    Bind { trick: bool },
+}
+
+/// Страница; `ask` получает её сообщения, их надо передать в [`Page::hear`].
+pub fn page<'a>(web: WebViewBuilder<'a>, ask: impl Fn(String) + 'static) -> WebViewBuilder<'a> {
+    let back = if settings::get().dark() { (0x22, 0x22, 0x26, 255) } else { (0xF6, 0xF6, 0xF7, 255) };
+    web.with_html(include_str!("ui.html"))
+        .with_background_color(back)
+        .with_navigation_handler(|url| url.starts_with("about:") || url.starts_with("data:"))
+        .with_ipc_handler(move |message| ask(message.into_body()))
+}
+
+pub struct Page {
+    pub web: WebView,
+    pub window: Window,
+    pub meter: Option<Mic>,
+}
+
+impl Page {
+    pub fn call(&self, name: &str, value: &impl Serialize) {
+        let value = serde_json::to_string(value).unwrap_or("null".into());
+        let _ = self.web.evaluate_script(&format!("app.{name}({value})"));
+    }
+
+    pub fn hear(&mut self, message: &str) {
+        match serde_json::from_str(message) {
+            Ok(ask) => self.answer(ask),
+            Err(e) => self.call("fail", &e.to_string()),
+        }
+    }
+
+    fn answer(&mut self, ask: Ask) {
+        match ask {
+            Ask::Ready => {
+                let names = |keys: &[Key]| keys.iter().map(|&(id, _, ru, en)| (id, ru, en)).collect::<Vec<_>>();
+                self.call("init", &serde_json::json!({
+                    "settings": settings::get(),
+                    "autostart": os::autostart(),
+                    "keys": names(KEYS),
+                    "tricks": names(TRICKS),
+                    "extra": names(EXTRA),
+                    "missing": os::no_spelling(&["en", "ru", "uk"]),
+                    "fonts": os::fonts(),
+                    "mics": os::mics(),
+                    "rows": dict::rows(&dict::read()),
+                }));
+                os::reveal(&self.window);
+                let _ = self.web.focus();
+            }
+            Ask::Set { settings: new } => {
+                let mic_changed = new.mic != settings::get().mic;
+                if let Err(e) = settings::set(new.clone()) {
+                    self.call("fail", &format!("{}: {e}", new.say("Настройки не сохранились", "Settings were not saved")));
+                }
+                keys::apply(&new);
+                os::tray_recording(false); // подсказка у значка могла смениться
+                os::dress(&self.window, &new);
+                if mic_changed && self.meter.is_some() {
+                    self.meter = Mic::open(&new.mic).ok();
+                }
+            }
+            Ask::Autostart { on } => {
+                if let Err(e) = os::set_autostart(on) {
+                    self.call("fail", &e);
+                }
+                self.call("autostart", &os::autostart());
+            }
+            Ask::Dict { rows } => {
+                if let Err(e) = dict::write(&dict::with_rows(&dict::read(), &rows)) {
+                    self.call("fail", &format!("{}: {e}", settings::get().say("Словарь не сохранился", "Dictionary was not saved")));
+                }
+            }
+            Ask::Meter { on } => {
+                self.meter = None;
+                os::meter(&self.window, on);
+            }
+            Ask::Bind { trick } => self.call("bound", &keys::bind(trick)),
+            Ask::Apps => self.call("apps", &os::apps()),
+            Ask::History => self.call("history", &history::all()),
+            Ask::Copy { text } => os::copy(&text),
+            Ask::Clear => {
+                history::clear();
+                self.call("history", &history::all());
+            }
+        }
+    }
+
+    /// Громкость за последние 50 мс. Микрофон открывается здесь же, поэтому подключённый на ходу оживает сам.
+    pub fn level(&mut self) {
+        if self.meter.is_none() {
+            self.meter = Mic::open(&settings::get().mic).ok();
+        }
+        let mut pcm = Vec::new();
+        if self.meter.as_ref().is_some_and(|m| m.read(&mut pcm).is_err()) {
+            self.meter = None;
+        }
+        self.call("level", &if pcm.is_empty() { 0.0 } else { overlay::loudness(&pcm) });
+    }
+}
