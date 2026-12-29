@@ -70,6 +70,11 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname tinylis -srcfolder "$stage" -ov -format UDZO dist/tinylis.dmg
+# образ иногда не собирается с первого раза: только что созданные файлы ещё занимает проверка macOS
+for try in 1 2 3 4 5; do
+  hdiutil create -volname tinylis -srcfolder "$stage" -ov -format UDZO dist/tinylis.dmg && break
+  [ $try -lt 5 ]
+  sleep 5
+done
 echo "Готово: dist/tinylis.dmg"
-open dist/tinylis.dmg
+[ -n "${CI:-}" ] || open dist/tinylis.dmg
