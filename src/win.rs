@@ -25,7 +25,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -201,14 +200,14 @@ unsafe fn tray(action: NOTIFY_ICON_MESSAGE, recording: bool) {
 
 unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        if msg == WM_SETTINGS || msg == WM_TRAY && lp.0 as u32 == WM_LBUTTONUP {
+        if msg == WM_SETTINGS || msg == WM_TRAY && matches!(lp.0 as u32, WM_LBUTTONUP | NIN_BALLOONUSERCLICK) {
             open();
         } else if msg == WM_TRAY {
             if lp.0 as u32 == WM_RBUTTONUP {
                 match menu(h) {
                     MENU_SETTINGS => open(),
                     MENU_EXIT => PostQuitMessage(0),
-                    MENU_UPDATE => update::install(),
+                    MENU_UPDATE => open(),
                     _ => {}
                 }
             }
@@ -238,7 +237,7 @@ unsafe fn menu(h: HWND) -> usize {
         let Ok(menu) = CreatePopupMenu() else { return 0 };
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, &HSTRING::from(s.say("Настройки", "Settings")));
         if let Some(version) = update::ready() {
-            let _ = AppendMenuW(menu, MF_STRING, MENU_UPDATE, &HSTRING::from(format!("{} {version}", s.say("Обновить до", "Update to"))));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_UPDATE, &HSTRING::from(format!("{} {version}…", s.say("Новая версия", "New version"))));
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, &HSTRING::from(s.say("Выйти", "Quit")));
@@ -508,29 +507,20 @@ pub fn cache() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("tinylis")
 }
 
-fn package() -> PathBuf {
-    cache().join("update").join(PACKAGE)
-}
-
-pub fn forget_package() {
-    let _ = std::fs::remove_file(package());
-}
-
-/// Скачивает установщик и сверяет его с суммой, которую назвал GitHub.
-pub fn fetch(file: &update::Asset) -> bool {
-    let to = package();
-    let same = |path: &PathBuf| std::fs::read(path).is_ok_and(|b| Some(format!("sha256:{}", sha256(&b))) == file.digest);
-    if same(&to) {
-        return true;
-    }
-    let part = to.with_extension("part");
-    let _ = std::fs::create_dir_all(to.with_file_name(""));
-    let got = update::curl(&["-o", &part.to_string_lossy(), &file.url]).is_some() && same(&part);
-    let kept = got && std::fs::rename(&part, &to).is_ok();
-    if !kept {
-        let _ = std::fs::remove_file(&part);
-    }
-    kept
+pub fn notify_update(version: &str) {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd(WINDOW.load(Relaxed)),
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    let title = format!("tinylis {version}");
+    let hint = settings::get().say("Вышла новая версия. Нажми, чтобы открыть окно загрузки.", "An update is available. Click to view download options.");
+    data.szInfoTitle.iter_mut().zip(title.encode_utf16()).for_each(|(to, from)| *to = from);
+    data.szInfo.iter_mut().zip(hint.encode_utf16()).for_each(|(to, from)| *to = from);
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
 pub fn sha256(data: &[u8]) -> String {
@@ -539,18 +529,8 @@ pub fn sha256(data: &[u8]) -> String {
     sum.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Установщик сам закроет программу и запустит новую.
-pub fn install() {
-    let _ = Command::new(package()).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/update=1"]).spawn();
-}
-
-/// Пять минут никто не трогал мышь и клавиатуру, и на экране нет фильма, игры или показа слайдов.
-pub fn quiet() -> bool {
-    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    unsafe {
-        let away = GetLastInputInfo(&mut last).as_bool() && GetTickCount().wrapping_sub(last.dwTime) >= 5 * 60 * 1000;
-        away && !SHQueryUserNotificationState().is_ok_and(|s| [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&s))
-    }
+pub fn reveal_package(path: &std::path::Path) {
+    let _ = Command::new("explorer.exe").arg("/select,").arg(path).spawn();
 }
 
 /// Язык Windows: ru, uk, en и так далее.

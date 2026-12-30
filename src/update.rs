@@ -1,4 +1,4 @@
-//! Обновления: спрашивает GitHub о новой версии, готовит её и ставит, когда за компьютером никого нет.
+//! Проверка версии в фоне, загрузка только по кнопке.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -12,8 +12,13 @@ const FILES: &str = "https://github.com/alekseevdenis1995-ai/tinylis/releases/do
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// Версия, которую осталось поставить.
-static READY: Mutex<Option<String>> = Mutex::new(None);
+struct Offer {
+    version: String,
+    file: Asset,
+    state: &'static str,
+}
+
+static READY: Mutex<Option<Offer>> = Mutex::new(None);
 
 #[derive(Deserialize)]
 struct Release {
@@ -46,32 +51,56 @@ pub fn watch() {
 }
 
 pub fn ready() -> Option<String> {
-    READY.lock().unwrap().clone()
+    READY.lock().unwrap().as_ref().map(|o| o.version.clone())
 }
 
-/// Ставит подготовленную версию. При неудаче попробует снова после следующей проверки.
-pub fn install() {
-    if READY.lock().unwrap().take().is_some() {
-        os::install();
-    }
+pub fn state() -> Option<(String, &'static str)> {
+    READY.lock().unwrap().as_ref().map(|o| (o.version.clone(), o.state))
 }
 
-/// Зовётся, пока не диктуют.
-pub fn install_if_quiet() {
-    if settings::get().updates && ready().is_some() && os::quiet() {
-        install();
+pub fn download(version: String) {
+    let file = {
+        let mut ready = READY.lock().unwrap();
+        let Some(offer) = ready.as_mut().filter(|o| o.version == version && o.state != "loading") else { return };
+        offer.state = "loading";
+        offer.file.clone()
+    };
+    std::thread::spawn(move || {
+        let to = os::cache().join("update").join(&version).join(os::PACKAGE);
+        let ok = fetch(&file, &to);
+        if let Some(offer) = READY.lock().unwrap().as_mut().filter(|o| o.version == version) {
+            offer.state = if ok { "saved" } else { "failed" };
+        }
+        if ok {
+            os::reveal_package(&to);
+        }
+    });
+}
+
+fn fetch(file: &Asset, to: &std::path::Path) -> bool {
+    let Some(hash) = file.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")) else { return false };
+    let same = |path: &std::path::Path| std::fs::read(path).is_ok_and(|b| os::sha256(&b) == hash);
+    if same(to) {
+        return true;
     }
+    let part = to.with_extension("part");
+    let Some(dir) = to.parent() else { return false };
+    let kept = std::fs::create_dir_all(dir).is_ok()
+        && curl(&["-o", &part.to_string_lossy(), &file.url]).is_some()
+        && same(&part)
+        && std::fs::rename(&part, to).is_ok();
+    if !kept {
+        let _ = std::fs::remove_file(part);
+    }
+    kept
 }
 
 fn check() {
     let Some(answer) = curl(&[LATEST]) else { return };
-    match newer(&answer, VERSION, os::PACKAGE) {
-        Some((version, file)) => {
-            if ready().as_ref() != Some(&version) && os::fetch(&file) {
-                *READY.lock().unwrap() = Some(version);
-            }
-        }
-        None => os::forget_package(),
+    let Some((version, file)) = newer(&answer, VERSION, os::PACKAGE) else { return };
+    if settings::get().updates && ready().as_ref() != Some(&version) {
+        *READY.lock().unwrap() = Some(Offer { version: version.clone(), file, state: "available" });
+        os::notify_update(&version);
     }
 }
 
@@ -129,11 +158,12 @@ mod tests {
         let answer = curl(&[LATEST]).expect("GitHub не ответил");
         let (version, mut file) = newer(&answer, "0.0.1", os::PACKAGE).expect("в выпуске нет файла");
         println!("{version} {file:?}");
-        assert!(os::fetch(&file));
+        let to = std::env::temp_dir().join(format!("tinylis-test-{}", std::process::id())).join(os::PACKAGE);
+        assert!(fetch(&file, &to));
         file.digest = Some(format!("sha256:{}", "0".repeat(64)));
-        assert!(!os::fetch(&file), "чужая сумма");
+        assert!(!fetch(&file, &to), "чужая сумма");
         file.digest = None;
-        assert!(!os::fetch(&file), "без суммы");
-        os::forget_package();
+        assert!(!fetch(&file, &to), "без суммы");
+        let _ = std::fs::remove_file(to);
     }
 }

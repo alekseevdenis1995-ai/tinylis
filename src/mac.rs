@@ -152,7 +152,7 @@ define_class!(
 
         #[unsafe(method(update:))]
         fn update(&self, _sender: Option<&AnyObject>) {
-            update::install();
+            open();
         }
     }
 );
@@ -259,13 +259,9 @@ pub fn curl() -> Command {
     Command::new("/usr/bin/curl")
 }
 
-/// Без сертификата Apple после замены программы слетает «Универсальный доступ», поэтому сама она не обновляется:
-/// в меню появится пункт, который открывает страницу выпуска.
-pub fn fetch(_file: &update::Asset) -> bool {
-    true
+pub fn notify_update(_: &str) {
+    on_main(refresh_tray);
 }
-
-pub fn forget_package() {}
 
 pub fn cache() -> PathBuf {
     profile().join("tinylis")
@@ -280,12 +276,8 @@ pub fn sha256(data: &[u8]) -> String {
     sum.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn install() {
-    let _ = Command::new("/usr/bin/open").arg("https://github.com/alekseevdenis1995-ai/tinylis/releases/latest").spawn();
-}
-
-pub fn quiet() -> bool {
-    false
+pub fn reveal_package(path: &std::path::Path) {
+    let _ = Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
 }
 
 pub fn refresh_tray() {
@@ -302,6 +294,7 @@ pub fn refresh_tray() {
     ITEM.with(|item| {
         let Some(item) = item.get() else { return };
         if let Some(button) = item.button(mtm) {
+            button.setTitle(&NSString::from_str(&update::ready().map_or(String::new(), |v| format!(" ↑ {v}"))));
             let picture = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str("waveform"), Some(&NSString::from_str("tinylis")));
             button.setImage(picture.as_deref());
             button.setContentTintColor(recording.then(NSColor::systemRedColor).as_deref());
@@ -321,7 +314,7 @@ pub fn refresh_tray() {
         DELEGATE.with(|d| unsafe { settings.setTarget(d.get().map(|d| d.as_ref())) });
         menu.addItem(&settings);
         if let Some(version) = update::ready() {
-            let update = entry(mtm, &format!("{} {version}", s.say("Обновить до", "Update to")), Some(sel!(update:)), "");
+            let update = entry(mtm, &format!("{} {version}…", s.say("Новая версия", "New version")), Some(sel!(update:)), "");
             DELEGATE.with(|d| unsafe { update.setTarget(d.get().map(|d| d.as_ref())) });
             menu.addItem(&update);
         }

@@ -77,7 +77,6 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
             Ok(_) => continue,
             Err(RecvTimeoutError::Timeout) => {
                 translate::rest();
-                update::install_if_quiet();
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return,
