@@ -6,7 +6,11 @@ use std::sync::mpsc::{Sender, channel};
 
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_IsPasswordPropertyId};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
+    TextPatternRangeEndpoint_End as END, TextPatternRangeEndpoint_Start as START, TextUnit_Character as CHARACTER,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_IsPasswordPropertyId, UIA_TextPatternId,
+};
 use windows::Win32::System::Variant::{VARIANT, VT_BOOL};
 use windows::core::{HSTRING, Result};
 
@@ -62,22 +66,91 @@ fn explicitly_unprotected(value: &VARIANT) -> bool {
     unsafe { value.Anonymous.Anonymous.vt == VT_BOOL && value.Anonymous.Anonymous.Anonymous.boolVal.0 == 0 }
 }
 
+fn plain_focus(ui: &IUIAutomation) -> Option<IUIAutomationElement> {
+    unsafe {
+        let field = ui.GetFocusedElement().ok()?;
+        let role = field.CurrentControlType().ok()?;
+        if role != UIA_EditControlTypeId && role != UIA_DocumentControlTypeId { return None; }
+        let value = field.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, true).ok()?;
+        if !explicitly_unprotected(&value) { return None; }
+        field.CurrentHasKeyboardFocus().ok()?.as_bool().then_some(field)
+    }
+}
+
 /// Проверка в потоке COM. При задержке или отсутствии явного ответа пропускаем ввод.
 pub fn plain_field() -> bool {
     let (tx, rx) = channel();
     in_speller(move || {
-        let ask = || unsafe {
-            let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).ok()?;
-            let field = ui.GetFocusedElement().ok()?;
-            let role = field.CurrentControlType().ok()?;
-            if role != UIA_EditControlTypeId && role != UIA_DocumentControlTypeId { return None; }
-            let value = field.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, true).ok()?;
-            if !explicitly_unprotected(&value) { return None; }
-            field.CurrentHasKeyboardFocus().ok()?.as_bool().then_some(())
-        };
-        let _ = tx.send(ask().is_some());
+        let ui = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL) }.ok();
+        let _ = tx.send(ui.as_ref().and_then(plain_focus).is_some());
     });
     rx.recv_timeout(std::time::Duration::from_millis(30)).unwrap_or(false)
+}
+
+fn selection(pattern: &IUIAutomationTextPattern) -> Option<IUIAutomationTextRange> {
+    unsafe {
+        let ranges = pattern.GetSelection().ok()?;
+        if ranges.Length().ok()? != 1 { return None; }
+        ranges.GetElement(0).ok()
+    }
+}
+
+fn text_of(range: &IUIAutomationTextRange, limit: usize) -> Option<String> {
+    let text = unsafe { range.GetText(limit as i32 + 1) }.ok()?;
+    if text.len() > limit { return None; }
+    String::from_utf16(&text).ok()
+}
+
+fn correction_range(original: &IUIAutomationTextRange) -> Option<(IUIAutomationTextRange, String, bool)> {
+    unsafe {
+        let range = original.Clone().ok()?;
+        if range.CompareEndpoints(START, &range, END).ok()? != 0 {
+            let text = text_of(&range, 65536)?;
+            return Some((range, text, true));
+        }
+        let cursor = original.Clone().ok()?;
+        let word = crate::layout::before_caret(|_| {
+            cursor.MoveEndpointByRange(END, &cursor, START).ok()?;
+            match cursor.MoveEndpointByUnit(START, CHARACTER, -1).ok()? {
+                0 => Some(None),
+                -1 => {
+                    let text = text_of(&cursor, 2)?;
+                    let mut chars = text.chars();
+                    let c = chars.next()?;
+                    chars.next().is_none().then_some(Some(c))
+                }
+                _ => None,
+            }
+        })?;
+        let count = word.chars().count() as i32;
+        if range.MoveEndpointByUnit(START, CHARACTER, -count).ok()? != -count { return None; }
+        Some((range, word, false))
+    }
+}
+
+pub fn fix_at_cursor(ukrainian: bool, unchanged: impl Fn() -> bool) -> Option<bool> {
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
+        let run = || {
+            let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).ok()?;
+            let field = plain_focus(&ui)?;
+            let same_field = || plain_focus(&ui).is_some_and(|current| ui.CompareElements(&field, &current).is_ok_and(|v| v.as_bool())) && unchanged();
+            if !unchanged() { return None; }
+            let pattern: IUIAutomationTextPattern = field.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+            let original = selection(&pattern)?;
+            let (range, text, selected) = correction_range(&original)?;
+            let limit = if selected { 65536 } else { 64 };
+            let (new, cyrillic) = crate::layout::correction(&text, selected, ukrainian)?;
+            if !same_field() || !original.Compare(&selection(&pattern)?).ok()?.as_bool() || text_of(&range, limit)? != text { return None; }
+            if !selected { range.Select().ok()?; }
+            let current = selection(&pattern)?;
+            if !range.Compare(&current).ok()?.as_bool() || !same_field() || text_of(&current, limit)? != text || !unchanged() { return None; }
+            super::replace(0, &new.replace("\r\n", "\n").replace('\r', "\n"), false).then_some(cyrillic)
+        };
+        let result = run();
+        CoUninitialize();
+        result
+    }
 }
 
 /// Языки, для которых в Windows нет словаря.

@@ -405,19 +405,26 @@ fn judge(revision: u64) {
     }
 }
 
-/// Меняет раскладку последнего слова, а если его нет - выделенного текста.
+/// Без автораскладки текст запрашивается только по команде, без сохранения в LAST.
 fn fix() {
     let target = os::front();
-    if FIX.load(Relaxed) == 0 || target == 0 || !os::plain_field() || os::front() != target {
+    if FIX.load(Relaxed) == 0 || target == 0 || crate::ui::reviewing() {
         LAST.lock().unwrap().forget();
         return;
     }
     let ukrainian = settings::get().native() == "uk";
+    let auto = AUTO.load(Relaxed);
+    if auto && (!os::plain_field() || os::front() != target) {
+        LAST.lock().unwrap().forget();
+        return;
+    }
     let mut last = LAST.lock().unwrap();
-    if !AUTO.load(Relaxed) || last.word.is_empty() || target != last.window {
+    if !auto || !AUTO.load(Relaxed) || last.word.is_empty() || target != last.window {
         last.forget();
+        let revision = last.revision;
         drop(last);
-        if let Some(cyrillic) = os::fix_selection(|text| layout::swap(text, ukrainian)) {
+        let unchanged = || FIX.load(Relaxed) != 0 && target == os::front() && LAST.lock().unwrap().revision == revision;
+        if let Some(cyrillic) = os::fix_at_cursor(ukrainian, unchanged) {
             os::switch_layout(cyrillic);
         }
         return;

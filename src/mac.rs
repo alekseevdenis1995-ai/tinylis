@@ -6,7 +6,7 @@ mod mic;
 mod window;
 
 pub use canvas::{Art, fonts, show};
-pub use layout::{fix_selection, in_speller, no_spelling, plain_field, spelled, switch_layout};
+pub use layout::{fix_at_cursor, in_speller, no_spelling, plain_field, spelled, switch_layout};
 pub use mic::{Mic, mics};
 pub use window::{Window, dress, finish_review, meter, open, open_review, reveal};
 

@@ -5,7 +5,7 @@ mod speller;
 mod window;
 
 pub use canvas::{Art, fonts, show};
-pub use speller::{in_speller, no_spelling, plain_field, spelled};
+pub use speller::{fix_at_cursor, in_speller, no_spelling, plain_field, spelled};
 pub use window::{Window, dress, finish_review, meter, open, open as open_review, reveal};
 
 use std::os::windows::process::CommandExt;
@@ -464,28 +464,6 @@ fn with_clipboard<T>(work: impl FnOnce() -> T) -> Option<T> {
     }
 }
 
-fn read_clipboard() -> Clip {
-    let read = || unsafe {
-        let mut all = Vec::new();
-        let mut format = EnumClipboardFormats(0);
-        while format != 0 {
-            // у картинок и метафайлов вместо памяти особые дескрипторы, Windows сама построит их из соседних форматов
-            if ![2, 3, 9, 14].contains(&format) && !(0x80..=0x8F).contains(&format) && !(0x300..=0x3FF).contains(&format)
-                && let Ok(data) = GetClipboardData(format)
-            {
-                let memory = HGLOBAL(data.0);
-                let from = GlobalLock(memory) as *const u8;
-                if !from.is_null() {
-                    all.push((format, std::slice::from_raw_parts(from, GlobalSize(memory)).to_vec()));
-                    let _ = GlobalUnlock(memory);
-                }
-            }
-            format = EnumClipboardFormats(format);
-        }
-        all
-    };
-    with_clipboard(read).unwrap_or_default()
-}
 
 fn write_clipboard(clip: &Clip) {
     with_clipboard(|| unsafe {
@@ -508,31 +486,6 @@ pub fn copy(text: &str) {
     write_clipboard(&text_clip(text));
 }
 
-/// Меняет выделенный текст через буфер обмена и возвращает в буфер то, что там было.
-pub fn fix_selection(change: impl Fn(&str) -> (String, bool)) -> Option<bool> {
-    let saved = read_clipboard();
-    let before = unsafe { GetClipboardSequenceNumber() };
-    // не Ctrl+C: в терминале он прервал бы программу
-    send(&chord(Some(VK_CONTROL), VK_INSERT));
-    (0..40).find(|_| {
-        std::thread::sleep(Duration::from_millis(10));
-        unsafe { GetClipboardSequenceNumber() != before }
-    })?;
-    std::thread::sleep(Duration::from_millis(20));
-    let clip = read_clipboard();
-    let units = clip.iter().find(|c| c.0 == CF_UNICODETEXT).map(|c| c.1.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|u| *u != 0).collect::<Vec<_>>());
-    let text = String::from_utf16_lossy(&units.unwrap_or_default());
-    // без выделения редакторы кода копируют всю строку вместе с переносом
-    let done = (!text.trim().is_empty() && !text.ends_with('\n')).then(|| {
-        let (new, cyrillic) = change(&text);
-        copy(&new);
-        send(&chord(Some(VK_CONTROL), VIRTUAL_KEY(b'V' as u16)));
-        std::thread::sleep(Duration::from_millis(300)); // программа забирает текст не сразу
-        cyrillic
-    });
-    write_clipboard(&saved);
-    done
-}
 
 /// Папка для словаря и настроек.
 pub fn profile() -> PathBuf {

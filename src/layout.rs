@@ -23,6 +23,33 @@ pub fn swap(text: &str, ukrainian: bool) -> (String, bool) {
     (text.chars().map(one).collect(), to_cyrillic)
 }
 
+/// Читаем назад до границы слова. Ошибка чтения отличается от начала поля.
+pub fn before_caret(mut previous: impl FnMut(usize) -> Option<Option<char>>) -> Option<String> {
+    let mut reversed = String::new();
+    let mut found = false;
+    for distance in 1..=65 {
+        let Some(c) = previous(distance)? else { break };
+        if c.is_ascii_alphabetic() || ('\u{400}'..'\u{530}').contains(&c) {
+            found = true;
+        } else if found || !" .,!?…:;".contains(c) {
+            if c.is_alphanumeric() || c == '_' { return None; }
+            break;
+        }
+        if distance > 64 { return None; }
+        reversed.push(c);
+    }
+    found.then(|| reversed.chars().rev().collect())
+}
+
+pub fn correction(text: &str, selected: bool, ukrainian: bool) -> Option<(String, bool)> {
+    let word = if selected { text } else { text.trim_end_matches(|c| " .,!?…:;".contains(c)) };
+    if word.trim().is_empty() { return None; }
+    let (mut new, cyrillic) = swap(word, ukrainian);
+    if new == word { return None; }
+    new.push_str(&text[word.len()..]);
+    Some((new, cyrillic))
+}
+
 /// Стоит ли проверять слово по словарям: как набрано и как вышло бы в другой раскладке, без знаков по краям.
 /// Короткое, с цифрами и с заглавными внутри не трогаем: это сокращения, пароли и код.
 pub fn suspicious(word: &str, ukrainian: bool) -> Option<(String, String, bool)> {
@@ -50,6 +77,26 @@ mod tests {
         }
         assert_eq!(swap("ghbdsn ]cn", true).0, "привіт їст");
         assert_eq!(swap("їжак є", true).0, "];fr '");
+    }
+
+    #[test]
+    fn manual_fix_reads_only_to_the_word_boundary() {
+        let fix = |text: &str| {
+            let mut chars = text.chars().rev();
+            let word = before_caret(|_| Some(chars.next()))?;
+            correction(&word, false, false).map(|p| p.0)
+        };
+        assert_eq!(fix("ghbdtn").as_deref(), Some("привет"));
+        assert_eq!(fix("другое Ghbdtn,  ").as_deref(), Some("Привет,  "));
+        assert_eq!(fix("🙂 руддщ!").as_deref(), Some("hello!"));
+        for text in ["", "слово\n ", "   ", "123abc", "abc123", &"x".repeat(65)] {
+            assert_eq!(fix(text), None);
+        }
+        assert_eq!(before_caret(|n| if n < 3 { Some(Some('x')) } else { None }), None);
+        let mut chars = " ghbdtn".chars().rev();
+        assert_eq!(before_caret(|_| Some(Some(chars.next().unwrap()))).unwrap(), "ghbdtn");
+        assert_eq!(correction("ghbdtn vbh", true, false).unwrap().0, "привет мир");
+        assert_eq!(correction("ghbdsn", false, true).unwrap().0, "привіт");
     }
 
     #[test]
