@@ -84,23 +84,21 @@ pub const PASTE: &str = "⌘V";
 /// Метка собственных нажатий, чтобы перехват их не принимал за пользовательские.
 const OWN: i64 = 0x7119_0715;
 
-/// Какой бит состояния отвечает за клавишу. О модификаторах macOS сообщает только «что-то изменилось».
-fn modifier_bit(code: u32) -> Option<u64> {
-    Some(match code {
-        59 => 0x1,    // левый Control
-        56 => 0x2,    // левый Shift
-        60 => 0x4,    // правый Shift
-        55 => 0x8,    // левый Command
-        54 => 0x10,   // правый Command
-        58 => 0x20,   // левый Option
-        61 => 0x40,   // правый Option
-        62 => 0x2000, // правый Control
+fn modifier_down(code: u32, flags: CGEventFlags) -> Option<bool> {
+    let (left, l, r, mask) = match code {
+        59 | 62 => (59, 0x1, 0x2000, CGEventFlags::MaskControl),
+        LEFT_SHIFT | RIGHT_SHIFT => (LEFT_SHIFT, 0x2, 0x4, CGEventFlags::MaskShift),
+        55 | 54 => (55, 0x8, 0x10, CGEventFlags::MaskCommand),
+        58 | 61 => (58, 0x20, 0x40, CGEventFlags::MaskAlternate),
         _ => return None,
-    })
+    };
+    // Если клавиатура не передала биты сторон, берём общий флаг и код изменившейся клавиши.
+    let bit = if flags.0 & (l | r) == 0 { mask.0 } else if code == left { l } else { r };
+    Some(flags.0 & bit != 0)
 }
 
 pub fn is_modifier(code: u32) -> bool {
-    modifier_bit(code).is_some()
+    modifier_down(code, CGEventFlags(0)).is_some()
 }
 
 thread_local! {
@@ -370,11 +368,13 @@ unsafe extern "C-unwind" fn on_key(_: CGEventTapProxy, kind: CGEventType, event:
         return pass;
     }
     let code = CGEvent::integer_value_field(event, CGEventField::KeyboardEventKeycode) as u32;
-    let down = match (kind, modifier_bit(code)) {
-        (CGEventType::KeyDown, _) => true,
-        (CGEventType::KeyUp, _) => false,
-        (_, Some(bit)) => CGEvent::flags(event).0 & bit != 0,
-        _ => return pass, // Fn и Caps Lock
+    let down = match kind {
+        CGEventType::KeyDown => true,
+        CGEventType::KeyUp => false,
+        _ => match modifier_down(code, CGEvent::flags(event)) {
+            Some(down) => down,
+            None => return pass, // Fn и Caps Lock
+        },
     };
     if keys::pressed(code, down) || kind == CGEventType::KeyDown && keys::typed(stroke(event, code)) { std::ptr::null_mut() } else { pass }
 }
@@ -562,6 +562,24 @@ pub fn set_autostart(on: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modifier_flags_with_and_without_side_bits() {
+        for (left, right, l, r, mask) in [
+            (59, 62, 1, 0x2000, CGEventFlags::MaskControl),
+            (56, 60, 2, 4, CGEventFlags::MaskShift),
+            (55, 54, 8, 16, CGEventFlags::MaskCommand),
+            (58, 61, 32, 64, CGEventFlags::MaskAlternate),
+        ] {
+            for (code, other) in [(right, l), (left, r)] {
+                assert_eq!(modifier_down(code, mask), Some(true));
+                assert_eq!(modifier_down(code, CGEventFlags(0)), Some(false));
+                assert_eq!(modifier_down(code, CGEventFlags(mask.0 | l | r)), Some(true));
+                assert_eq!(modifier_down(code, CGEventFlags(mask.0 | other)), Some(false));
+            }
+        }
+        assert_eq!(modifier_down(63, CGEventFlags::MaskAlternate), None);
+    }
 
     #[test]
     fn long_text_is_split_between_symbols() {
