@@ -173,11 +173,14 @@ mod tests {
     #[test]
     fn corrects_range_in_a_private_edit_control() {
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
         use windows::Win32::UI::WindowsAndMessaging::*;
         use windows::core::w;
         const EM_SETSEL: u32 = 0x00b1;
         unsafe {
-            let edit = CreateWindowExW(Default::default(), w!("EDIT"), w!("test ghbdtn,  next"), WS_POPUP, 0, 0, 300, 40, None, None, None, None).unwrap();
+            let library = LoadLibraryExW(w!("msftedit.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).unwrap();
+            let style = WS_POPUP | WINDOW_STYLE(ES_MULTILINE as u32);
+            let edit = CreateWindowExW(Default::default(), w!("RICHEDIT50W"), w!("test ghbdtn,  next"), style, 0, 0, 300, 40, None, None, None, None).unwrap();
             let handle = edit.0 as isize;
             let run = std::thread::spawn(move || {
                 CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
@@ -206,6 +209,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
             DestroyWindow(edit).unwrap();
+            windows::Win32::Foundation::FreeLibrary(library).unwrap();
             run.join().unwrap();
         }
     }
