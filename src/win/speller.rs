@@ -171,6 +171,46 @@ mod tests {
     }
 
     #[test]
+    fn corrects_range_in_a_private_edit_control() {
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        use windows::core::w;
+        const EM_SETSEL: u32 = 0x00b1;
+        unsafe {
+            let edit = CreateWindowExW(Default::default(), w!("EDIT"), w!("test ghbdtn,  next"), WS_POPUP, 0, 0, 300, 40, None, None, None, None).unwrap();
+            let handle = edit.0 as isize;
+            let run = std::thread::spawn(move || {
+                CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+                let edit = HWND(handle as *mut _);
+                let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).unwrap();
+                let field = ui.ElementFromHandle(edit).unwrap();
+                let flag = field.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, true).unwrap();
+                assert!(explicitly_unprotected(&flag));
+                let pattern: IUIAutomationTextPattern = field.GetCurrentPatternAs(UIA_TextPatternId).unwrap();
+                for (start, end, expected, selected) in [(14, 14, "ghbdtn,  ", false), (5, 11, "ghbdtn", true)] {
+                    SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(end)));
+                    let original = selection(&pattern).unwrap();
+                    let (range, text, explicit) = correction_range(&original).unwrap();
+                    assert_eq!((text.as_str(), explicit), (expected, selected));
+                    assert_eq!(text_of(&range, 64).as_deref(), Some(expected));
+                    assert!(original.Compare(&selection(&pattern).unwrap()).unwrap().as_bool());
+                }
+                drop((pattern, field, ui));
+                CoUninitialize();
+            });
+            while !run.is_finished() {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            DestroyWindow(edit).unwrap();
+            run.join().unwrap();
+        }
+    }
+
+    #[test]
     fn knows_words() {
         let (tx, rx) = channel();
         in_speller(move || tx.send((no_spelling(&["en", "ru"]), spelled("hello", "en"), spelled("ghbdtn", "en"), spelled("привет", "ru"), spelled("руддщ", "ru"))).unwrap());
