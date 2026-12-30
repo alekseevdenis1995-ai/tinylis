@@ -213,6 +213,17 @@ define_class!(
 );
 
 pub fn show(status: Status) {
+    let state = match status {
+        Status::Listening => "listening",
+        Status::Working => "working",
+        Status::NoMic => "mic",
+        Status::Nothing => "nothing",
+        Status::Copied => "copied",
+        Status::Hidden => "hidden",
+        Status::Done | Status::Original => "done",
+        Status::Hello | Status::NoUndo => "",
+    };
+    super::signal(state);
     on_main(move || play(status));
 }
 

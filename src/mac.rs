@@ -244,6 +244,10 @@ pub fn tray_recording(on: bool) {
     });
 }
 
+pub fn signal(state: &'static str) {
+    on_main(move || window::page(|page| page.call("signal", &state)));
+}
+
 /// Файл выпуска, которым обновляется эта система.
 pub const PACKAGE: &str = "tinylis.dmg";
 
@@ -526,6 +530,9 @@ pub fn front() -> isize {
 
 /// Заголовок окна; если пользователь уже ушёл в другое - пусто.
 pub fn title(target: isize) -> String {
+    if target == 0 {
+        return String::new();
+    }
     let read = || {
         let (_, pid, _) = front_window().filter(|w| w.0 == target)?;
         let ask = |of: &AXUIElement, name: &'static str| -> Option<CFRetained<CFType>> {

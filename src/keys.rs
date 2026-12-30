@@ -156,17 +156,17 @@ pub fn pressed(code: u32, down: bool) -> bool {
     handle(code, down, true)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 pub fn listen_only(code: u32, down: bool) {
     handle(code, down, false);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 pub fn shortcut(down: bool) {
     handle(KEY.load(Relaxed), down, false);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 pub fn from_menu(recording: bool) {
     send(if recording { Cmd::Stop } else { Cmd::Start(0) });
 }
@@ -178,8 +178,12 @@ fn handle(code: u32, down: bool, tricks: bool) -> bool {
     let hot = KEY.load(Relaxed);
     // удержание присылает повторные нажатия, нужно только первое
     let fresh = code == hot && down && !HELD.swap(true, Relaxed);
+    #[cfg(all(target_os = "macos", not(test)))]
+    if fresh {
+        os::signal("key");
+    }
     let released = code == hot && !down && HELD.swap(false, Relaxed);
-    let start = || send(Cmd::Start(os::front()));
+    let start = || send(Cmd::Start(if tricks { os::front() } else { 0 }));
     let translate = TRANSLATE.load(Relaxed);
     let double = fresh && DOUBLE.lock().unwrap().press(Instant::now()) && translate;
     let short = released && DOUBLE.lock().unwrap().release(Instant::now()) && translate;
@@ -514,12 +518,29 @@ mod tests {
         pressed(hot, false);
         assert_eq!(got(), "sce", "сочетание отменяет запись");
 
+        shortcut(true);
+        shortcut(true);
+        shortcut(false);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Cmd::Start(0), Cmd::Stop]);
+        listen_only(hot, true);
+        listen_only(other, true);
+        listen_only(hot, false);
+        assert_eq!(got(), "sce");
+        from_menu(false);
+        from_menu(true);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Cmd::Start(0), Cmd::Stop]);
+
         apply(&press);
         got();
         for _ in 0..2 {
             pressed(hot, true);
             pressed(hot, false);
         }
+        assert_eq!(got(), "se");
+        shortcut(true);
+        shortcut(false);
+        shortcut(true);
+        shortcut(false);
         assert_eq!(got(), "se");
         assert!(!pressed(os::ESC, true), "без записи Esc нужен другим");
         pressed(hot, true);

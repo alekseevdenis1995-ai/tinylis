@@ -46,7 +46,7 @@ impl Status {
             Status::Nothing => Some((Icon::Warn, s.say("Не расслышал, повтори", "Didn’t catch that, try again").into())),
             Status::NoUndo => Some((Icon::Warn, s.say("Отменять нечего", "Nothing to undo").into())),
             Status::Original => Some((Icon::Warn, s.say("Перевод не готов, вставлен оригинал", "Translation isn’t ready, inserted as spoken").into())),
-            Status::Copied => Some((Icon::Paste, format!("{} {}", s.say("Окно сменилось, вставь через", "Window changed, paste with"), os::PASTE))),
+            Status::Copied => Some((Icon::Paste, format!("{} {}", s.say("Скопировано, вставь через", "Copied, paste with"), os::PASTE))),
             _ => None,
         }
     }

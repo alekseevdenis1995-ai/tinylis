@@ -711,7 +711,7 @@ const app = {
     post({ cmd: 'lang' });
     if (!S.welcomed) tour(0);
   },
-  access(state) { permissions = state; signal = ''; render(); },
+  access(state) { permissions = state; signal = ''; if (keys.length) render(); },
   signal(state) { signal = state; $('tryState').textContent = (T[S.ui] || T.ru).signals[state] || ''; },
   bound,
   mics(list) { if (JSON.stringify(list) !== JSON.stringify(mics)) { mics = list; heardAt = 0; render(); } },
