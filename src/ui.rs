@@ -13,7 +13,7 @@ use crate::{dict, history, keys, overlay, translate, update};
 enum Ask {
     Ready,
     #[cfg(target_os = "macos")]
-    Grant,
+    Grant { input: bool },
     Set { settings: Settings },
     Autostart { on: bool },
     Dict { rows: Vec<(String, String)> },
@@ -61,7 +61,7 @@ impl Page {
     fn answer(&mut self, ask: Ask) {
         match ask {
             #[cfg(target_os = "macos")]
-            Ask::Grant => os::grant(),
+            Ask::Grant { input } => os::grant(input),
             Ask::Ready => {
                 let names = |keys: &[Key]| keys.iter().map(|&(id, _, ru, en)| (id, ru, en)).collect::<Vec<_>>();
                 self.call("init", &serde_json::json!({
@@ -89,7 +89,10 @@ impl Page {
                 }
                 keys::apply(&new);
                 translate::prepare();
-                os::tray_recording(false); // подсказка у значка могла смениться
+                #[cfg(windows)]
+                os::tray_recording(false);
+                #[cfg(target_os = "macos")]
+                os::refresh_tray();
                 os::dress(&self.window, &new);
                 if mic_changed && self.meter.is_some() {
                     self.meter = Mic::open(&new.mic).ok();

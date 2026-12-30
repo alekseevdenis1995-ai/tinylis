@@ -10,7 +10,7 @@ pub use layout::{fix_selection, in_password, in_speller, no_spelling, spelled, s
 pub use mic::{Mic, mics};
 pub use window::{Window, dress, meter, open, reveal};
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::process::Command;
@@ -19,6 +19,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use block2::RcBlock;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::{Code, HotKey, Modifiers}};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -103,7 +104,9 @@ pub fn is_modifier(code: u32) -> bool {
 
 thread_local! {
     static ITEM: OnceCell<Retained<NSStatusItem>> = const { OnceCell::new() };
-    static TAP: RefCell<Option<CFRetained<CFMachPort>>> = const { RefCell::new(None) };
+    static TAP: RefCell<Option<(CFRetained<CFMachPort>, bool)>> = const { RefCell::new(None) };
+    static SHORTCUT: RefCell<Option<GlobalHotKeyManager>> = const { RefCell::new(None) };
+    static RECORDING: Cell<bool> = const { Cell::new(false) };
     static DELEGATE: OnceCell<Retained<Delegate>> = const { OnceCell::new() };
 }
 
@@ -132,6 +135,16 @@ define_class!(
     }
 
     impl Delegate {
+        #[unsafe(method(dictate:))]
+        fn dictate(&self, _sender: Option<&AnyObject>) {
+            if !RECORDING.get() && mic::access().is_some() {
+                open();
+                grant(false);
+            } else {
+                keys::from_menu(RECORDING.get());
+            }
+        }
+
         #[unsafe(method(openSettings:))]
         fn open_settings(&self, _sender: Option<&AnyObject>) {
             open();
@@ -184,14 +197,18 @@ pub fn run(worker: impl FnOnce(Receiver<Cmd>) + Send + 'static) -> Result<()> {
 
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     ITEM.with(|i| i.set(item).ok());
-    tray(false);
-
+    GlobalHotKeyEvent::set_event_handler(Some(|event: GlobalHotKeyEvent| {
+        if event.id == shortcut().id() {
+            keys::shortcut(event.state == HotKeyState::Pressed);
+        }
+    }));
     std::thread::spawn(move || worker(rx));
     let missing = access();
-    if first || missing.is_some() {
+    refresh_tray();
+    if first || missing.mic.is_some() || missing.keyboard != "full" {
         open();
     }
-    if missing == Some("accessibility") {
+    if first && !missing.trusted {
         unsafe {
             let ask = CFDictionary::from_slices(&[kAXTrustedCheckOptionPrompt], &[CFBoolean::new(true)]);
             AXIsProcessTrustedWithOptions(Some(ask.as_opaque()));
@@ -201,6 +218,7 @@ pub fn run(worker: impl FnOnce(Receiver<Cmd>) + Send + 'static) -> Result<()> {
     every(1.0, true, move |_| {
         let missing = access();
         if previous.replace(missing) != missing {
+            refresh_tray();
             window::page(|page| page.call("access", &missing));
         }
     });
@@ -220,7 +238,10 @@ pub fn alert(text: &str) {
 
 /// Перекрашивает значок в строке меню на время записи.
 pub fn tray_recording(on: bool) {
-    on_main(move || tray(on));
+    on_main(move || {
+        RECORDING.set(on);
+        refresh_tray();
+    });
 }
 
 /// Файл выпуска, которым обновляется эта система.
@@ -263,22 +284,34 @@ pub fn quiet() -> bool {
     false
 }
 
-fn tray(recording: bool) {
+pub fn refresh_tray() {
+    let recording = RECORDING.get();
     let mtm = main_thread();
     let s = settings::get();
+    let how = if SHORTCUT.with_borrow(Option::is_some) {
+        s.say("⌃ Control + ⇧ Shift + Пробел", "⌃ Control + ⇧ Shift + Space").to_string()
+    } else if TAP.with_borrow(Option::is_some) {
+        s.how_to()
+    } else {
+        s.say("Диктовка через меню", "Dictate from the menu").to_string()
+    };
     ITEM.with(|item| {
         let Some(item) = item.get() else { return };
         if let Some(button) = item.button(mtm) {
             let picture = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str("waveform"), Some(&NSString::from_str("tinylis")));
             button.setImage(picture.as_deref());
             button.setContentTintColor(recording.then(NSColor::systemRedColor).as_deref());
-            let tip = if recording { s.say("Слушаю", "Listening").into() } else { s.how_to() };
-            button.setToolTip(Some(&NSString::from_str(&tip)));
+            let tip = if recording { s.say("Слушаю", "Listening") } else { &how };
+            button.setToolTip(Some(&NSString::from_str(tip)));
         }
         let menu = NSMenu::new(mtm);
-        let hint = entry(mtm, &s.how_to(), None, "");
+        let hint = entry(mtm, &how, None, "");
         hint.setEnabled(false);
         menu.addItem(&hint);
+        let title = if recording { s.say("Остановить диктовку", "Stop dictation") } else { s.say("Диктовать в буфер обмена", "Dictate to clipboard") };
+        let dictate = entry(mtm, title, Some(sel!(dictate:)), "");
+        DELEGATE.with(|d| unsafe { dictate.setTarget(d.get().map(|d| d.as_ref())) });
+        menu.addItem(&dictate);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         let settings = entry(mtm, s.say("Настройки…", "Settings…"), Some(sel!(openSettings:)), ",");
         DELEGATE.with(|d| unsafe { settings.setTarget(d.get().map(|d| d.as_ref())) });
@@ -318,47 +351,71 @@ fn edit_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     bar
 }
 
-pub fn access() -> Option<&'static str> {
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
+pub struct Access {
+    keyboard: &'static str,
+    trusted: bool,
+    mic: Option<&'static str>,
+}
+
+fn shortcut() -> HotKey {
+    HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space)
+}
+
+pub fn access() -> Access {
     let trusted = unsafe { AXIsProcessTrusted() };
-    let active = TAP.with_borrow(|tap| tap.as_ref().is_some_and(|t| t.is_valid() && CGEvent::tap_is_enabled(t)));
-    if !trusted || !active {
-        if let Some(tap) = TAP.take() {
+    let can_listen = trusted || CGPreflightListenEventAccess();
+    let mut active = can_listen && TAP.with_borrow(|tap| tap.as_ref().is_some_and(|(t, full)| *full == trusted && t.is_valid() && CGEvent::tap_is_enabled(t)));
+    if !active {
+        if let Some((tap, _)) = TAP.take() {
             tap.invalidate();
             keys::reset();
         }
-        if !trusted {
-            return Some("accessibility");
-        }
-        if !listen() {
-            return Some("keyboard");
+        active = can_listen && listen(trusted);
+        if active {
+            if SHORTCUT.take().is_some() {
+                keys::reset();
+            }
+        } else if SHORTCUT.with_borrow(Option::is_none) {
+            let manager = GlobalHotKeyManager::new().ok().filter(|manager| manager.register(shortcut()).is_ok());
+            SHORTCUT.set(manager);
         }
     }
-    mic::access()
+    let keyboard = match (active, trusted, SHORTCUT.with_borrow(Option::is_some)) {
+        (true, true, _) => "full",
+        (true, false, _) => "passive",
+        (false, _, true) => "shortcut",
+        (false, _, false) => "menu",
+    };
+    Access { keyboard, trusted, mic: mic::access() }
 }
 
-pub fn grant() {
-    let pane = match access() {
-        Some("requestMic") => return mic::request(),
-        Some("microphone") => "Privacy_Microphone",
-        Some("keyboard") if !CGPreflightListenEventAccess() => "Privacy_ListenEvent",
-        Some(_) => "Privacy_Accessibility",
-        None => return,
+pub fn grant(input: bool) {
+    let pane = match (input, mic::access()) {
+        (true, _) => {
+            if !CGPreflightListenEventAccess() && CGRequestListenEventAccess() {
+                return;
+            }
+            "Privacy_ListenEvent"
+        }
+        (_, Some("requestMic")) => return mic::request(),
+        (_, Some(_)) => "Privacy_Microphone",
+        _ => "Privacy_Accessibility",
     };
     let _ = Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}")).spawn();
 }
 
-fn listen() -> bool {
-    let events = [
-        CGEventType::KeyDown,
-        CGEventType::KeyUp,
-        CGEventType::FlagsChanged,
-        CGEventType::LeftMouseDown,
-        CGEventType::RightMouseDown,
-        CGEventType::OtherMouseDown,
-    ];
-    let events = events.iter().fold(0, |all, e| all | 1u64 << e.0);
+fn listen(full: bool) -> bool {
+    let mask = |events: &[CGEventType]| events.iter().fold(0, |all, e| all | 1u64 << e.0);
+    let mut events = mask(&[CGEventType::KeyDown, CGEventType::KeyUp, CGEventType::FlagsChanged]);
+    let options = if full {
+        events |= mask(&[CGEventType::LeftMouseDown, CGEventType::RightMouseDown, CGEventType::OtherMouseDown]);
+        CGEventTapOptions::Default
+    } else {
+        CGEventTapOptions::ListenOnly
+    };
     let tap = unsafe {
-        CGEvent::tap_create(CGEventTapLocation::SessionEventTap, CGEventTapPlacement::HeadInsertEventTap, CGEventTapOptions::Default, events, Some(on_key), std::ptr::null_mut())
+        CGEvent::tap_create(CGEventTapLocation::SessionEventTap, CGEventTapPlacement::HeadInsertEventTap, options, events, Some(on_key), std::ptr::null_mut())
     };
     let Some(tap) = tap else { return false };
     let Some(source) = CFMachPort::new_run_loop_source(None, Some(&tap), 0) else { return false };
@@ -368,8 +425,10 @@ fn listen() -> bool {
         tap.invalidate();
         return false;
     }
-    TAP.set(Some(tap));
-    show(Status::Hello);
+    TAP.set(Some((tap, full)));
+    if mic::access().is_none() && !RECORDING.get() {
+        show(Status::Hello);
+    }
     true
 }
 
@@ -377,7 +436,7 @@ unsafe extern "C-unwind" fn on_key(_: CGEventTapProxy, kind: CGEventType, event:
     let pass = event.as_ptr();
     if matches!(kind, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
         TAP.with_borrow(|tap| {
-            if let Some(tap) = tap {
+            if let Some((tap, _)) = tap {
                 CGEvent::tap_enable(tap, true);
             }
         });
@@ -400,6 +459,10 @@ unsafe extern "C-unwind" fn on_key(_: CGEventTapProxy, kind: CGEventType, event:
             None => return pass, // Fn и Caps Lock
         },
     };
+    if TAP.with_borrow(|tap| matches!(tap, Some((_, false)))) {
+        keys::listen_only(code, down);
+        return pass;
+    }
     if keys::pressed(code, down) || kind == CGEventType::KeyDown && keys::typed(stroke(event, code)) { std::ptr::null_mut() } else { pass }
 }
 
