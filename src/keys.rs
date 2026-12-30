@@ -163,7 +163,8 @@ pub fn listen_only(code: u32, down: bool) {
 
 #[cfg(any(target_os = "macos", test))]
 pub fn shortcut(down: bool) {
-    handle(KEY.load(Relaxed), down, false);
+    let code = KEY.load(Relaxed);
+    handle(code, down, code == 0x10000);
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -418,13 +419,13 @@ pub fn recording_ended() {
 
 #[cfg(target_os = "macos")]
 pub fn reset() {
-    HELD.store(false, Relaxed);
-    RECORDING.store(false, Relaxed);
+    let held = HELD.swap(false, Relaxed);
+    let recording = RECORDING.swap(false, Relaxed);
     TRICK_HELD.store(false, Relaxed);
     *DOUBLE.lock().unwrap() = Double { down: None, tapped: None };
     *BIND.lock().unwrap() = Bind::Off;
     clicked();
-    send(Cmd::Cancel);
+    if held || recording { send(Cmd::Cancel); }
 }
 
 /// Подхватывает изменённые настройки. Идущая запись отменяется, если сменилась клавиша или режим.

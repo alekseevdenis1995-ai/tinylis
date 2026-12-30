@@ -159,6 +159,8 @@
   #source { display: block; margin: 18px 0 12px; height: clamp(128px, 35vh, 360px); resize: none; padding: 16px; line-height: 1.55; font-size: 18px; }
   #review .steps { padding-bottom: 0; }
   #tryState { color: var(--accent); }
+  #record { justify-self: start; margin: 6px 0; }
+  #record[aria-pressed="true"] { background: var(--coral); color: var(--on-accent); }
   #fail { position: fixed; right: 24px; bottom: 24px; max-width: 380px; padding: 12px 16px; border-radius: 8px; background: var(--field); border: 1px solid var(--bad); color: var(--bad); }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
 </style>
@@ -183,7 +185,7 @@
     <div class="row"><label for="auto"><span class="name" data-t="auto"></span><span class="hint" data-t="autoHint"></span></label><div class="switch"><input id="auto" type="checkbox" role="switch"><span></span></div></div>
     <div class="row"><label for="updates"><span class="name" data-t="updates"></span><span class="hint" id="updatesHint"></span></label><div class="switch"><input id="updates" type="checkbox" role="switch"><span></span></div></div>
     <div class="row"><span class="name" id="l-ui" data-t="ui"></span><div class="pick" data-pick="ui" role="radiogroup" aria-labelledby="l-ui"></div></div>
-    <div class="row wide"><label for="try"><span class="name" data-t="try"></span><span class="hint" id="tryHint"></span><span class="hint" id="tryState" role="status"></span></label><textarea id="try" spellcheck="false"></textarea></div>
+    <div class="row wide"><label for="try"><span class="name" data-t="try"></span><span class="hint" id="tryHint"></span><span class="hint" id="tryState" role="status"></span></label><button id="record" class="plain" hidden></button><textarea id="try" spellcheck="false"></textarea></div>
     <div class="row"><div><span class="name" data-t="tour"></span><span class="hint" data-t="tourHint"></span></div><button class="plain" id="tour" data-t="tourGo"></button></div>
   </section>
 
@@ -378,6 +380,7 @@ const MAC = navigator.platform.startsWith('Mac');
 if (MAC) {
   Object.assign(T.ru, {
     shortcut: 'Control + Shift + Пробел', inputAccess: 'Мониторинг ввода', ax: 'Универсальный доступ',
+    record: 'Диктовать в буфер обмена', stopRecording: 'Остановить', starting: 'Включаю микрофон…', clipboard: 'После диктовки нажми ⌘V для вставки.',
     passive: 'Диктовка в буфер обмена', menu: 'Запусти диктовку через значок tinylis в строке меню',
     limited: 'Вставь текст через ⌘V. Для автоматической вставки и исправления раскладки нужен «Универсальный доступ».',
     needInput: 'Чтобы использовать отдельную клавишу, разреши «Мониторинг ввода».',
@@ -390,6 +393,7 @@ if (MAC) {
   });
   Object.assign(T.en, {
     shortcut: 'Control + Shift + Space', inputAccess: 'Input Monitoring', ax: 'Accessibility',
+    record: 'Dictate to clipboard', stopRecording: 'Stop', starting: 'Opening microphone…', clipboard: 'Press ⌘V to paste after dictating.',
     passive: 'Dictation to clipboard', menu: 'Start dictation from the tinylis menu bar icon',
     limited: 'Paste with ⌘V. Enable Accessibility for automatic insertion and layout correction.',
     needInput: 'Allow Input Monitoring to use a single key.',
@@ -433,6 +437,14 @@ const STYLES = [['', 'usual'], ['dot', 'withDot'], ['nodot', 'withoutDot'], ['ch
 let S = {}, keys = [], tricks = [], extra = [], step = 0, binding = null, bindSaid = {}, mics = [], open = [], missing = [], langs = [], lang = { ready: true }, version = '', page = 'general', heardAt = 0, saveLater = 0;
 
 let permissions = { keyboard: 'full', trusted: true }, signal = '';
+let recording = false, elapsed = '0:00';
+
+function recordButton() {
+  const t = T[S.ui] || T.ru;
+  $('record').hidden = false;
+  $('record').setAttribute('aria-pressed', String(recording));
+  $('record').textContent = recording ? '● ' + elapsed + ' · ' + t.stopRecording : t.record;
+}
 
 function dictationKey(t) {
   if (permissions.keyboard === 'shortcut') return t.shortcut;
@@ -442,15 +454,16 @@ function dictationKey(t) {
 function showAccess(t) {
   const { keyboard, trusted, mic } = permissions;
   const blocked = keyboard === 'shortcut' || keyboard === 'menu';
-  $('access').hidden = keyboard === 'full' && !mic;
-  $('grantInput').hidden = !blocked || !!mic;
+  recordButton();
+  $('access').hidden = (keyboard === 'full' || keyboard === 'shortcut' && trusted && S.key === 'system') && !mic;
+  $('grantInput').hidden = !blocked || !!mic || trusted && S.key === 'system';
   $('grantInput').textContent = t.inputAccess;
   $('grant').hidden = trusted && !mic;
   const title = keyboard === 'shortcut' ? t.how(t.shortcut, S.toggle) : t[keyboard];
-  const hint = [blocked && t.needInput, !trusted && t.limited].filter(Boolean).join(' ');
+  const hint = [blocked && S.key !== 'system' && t.needInput, !trusted && t.limited, blocked && trusted && t.clipboard].filter(Boolean).join(' ');
   [$('accessTitle').textContent, $('accessHint').textContent, $('grant').textContent] = mic ? t[mic] : [title || '', hint, t.ax];
   for (const b of document.querySelectorAll('[data-bind]')) {
-    b.disabled = b.dataset.bind === 'key' ? blocked : keyboard !== 'full';
+    b.disabled = b.dataset.bind === 'key' ? blocked && !(trusted && S.key === 'system') : !trusted || keyboard === 'menu';
     if (b.disabled && b.dataset.bind === binding) binding = null;
   }
   $('tryState').textContent = t.signals[signal] || '';
@@ -506,6 +519,10 @@ function finishReview(action) {
 }
 
 function build() {
+  $('record').onclick = () => {
+    if (!recording) $('tryState').textContent = (T[S.ui] || T.ru).starting;
+    post({ cmd: 'dictate' });
+  };
   $('source').oninput = () => $('doTranslate').disabled = $('keepSource').disabled = !$('source').value.trim();
   $('doTranslate').onclick = () => finishReview('translate');
   $('keepSource').onclick = () => finishReview('original');
@@ -805,6 +822,8 @@ const app = {
   },
   access(state) { permissions = state; signal = ''; if (keys.length) render(); },
   signal(state) { signal = state; $('tryState').textContent = (T[S.ui] || T.ru).signals[state] || ''; },
+  recording(on) { recording = on; elapsed = '0:00'; recordButton(); },
+  elapsed(time) { elapsed = time; recordButton(); },
   bound,
   mics(list) { if (JSON.stringify(list) !== JSON.stringify(mics)) { mics = list; heardAt = 0; render(); } },
   apps(list) { open = list; apps(); },
