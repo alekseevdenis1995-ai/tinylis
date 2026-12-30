@@ -37,7 +37,7 @@ pub use windows::core::Result;
 
 use crate::keys::{self, Cmd, Stroke, TWICE};
 use crate::overlay::Status;
-use crate::settings::{self, Key};
+use crate::settings::{self, Key, Settings};
 use crate::update;
 
 /// Клавиши на выбор: имя в файле, код Windows, подписи по-русски и по-английски.
@@ -712,9 +712,10 @@ impl Drop for Mic {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn language_uses_layout_only_when_selected() {
-        use super::*;
         assert_eq!(layout_language(0x0419), Some("ru"));
         assert_eq!(layout_language(0x0809), Some("en"));
         assert_eq!(layout_language(0x04220422), Some("uk"));
@@ -733,8 +734,6 @@ mod tests {
         assert!(!s.follow_layout && s.speech() == "ru");
         DICTATION_LAYOUT.store(old, Relaxed);
     }
-
-    use super::*;
 
     /// Печатает в собственное поле ввода; на секунду забирает фокус. Запускать вручную:
     /// cargo test types_into -- --ignored
