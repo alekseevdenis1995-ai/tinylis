@@ -150,8 +150,8 @@ pub fn fix_at_cursor(ukrainian: bool, unchanged: impl Fn() -> bool) -> Option<bo
     let selection_key = CFString::from_static_str("AXSelectedTextRange");
     let text_key = CFString::from_static_str("AXSelectedText");
     unsafe {
-        let mut writable = false;
-        if field.is_attribute_settable(&text_key, NonNull::from(&mut writable)) != AXError::Success || !writable { return None; }
+        let mut writable = 0u8;
+        if field.is_attribute_settable(&text_key, NonNull::from(&mut writable)) != AXError::Success || writable == 0 { return None; }
         if !same_field() || selection(field)? != original || text_of(field, range)? != text { return None; }
         let set_range = |r| {
             let value = range_value(r)?;
