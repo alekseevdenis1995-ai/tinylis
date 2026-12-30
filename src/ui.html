@@ -148,6 +148,8 @@
   .warn { color: var(--warn); }
   #access { max-width: 620px; margin: 0 auto 20px; padding: 14px 16px; border: 1px solid var(--warn); border-radius: 8px; background: var(--field); }
   #access .hint { margin-top: 4px; }
+  #access button { margin-top: 10px; }
+  #tryState { color: var(--accent); }
   #fail { position: fixed; right: 24px; bottom: 24px; max-width: 380px; padding: 12px 16px; border-radius: 8px; background: var(--field); border: 1px solid var(--bad); color: var(--bad); }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
 </style>
@@ -158,6 +160,7 @@
   <div id="access" hidden>
     <div role="status"><strong id="accessTitle"></strong><span class="hint" id="accessHint"></span></div>
     <button class="add" id="grant"></button>
+    <button class="plain" id="grantInput" hidden></button>
   </div>
   <section id="general">
     <h1 data-t="general"></h1>
@@ -167,7 +170,7 @@
     <div class="row"><label for="auto"><span class="name" data-t="auto"></span><span class="hint" data-t="autoHint"></span></label><div class="switch"><input id="auto" type="checkbox" role="switch"><span></span></div></div>
     <div class="row"><label for="updates"><span class="name" data-t="updates"></span><span class="hint" id="updatesHint"></span></label><div class="switch"><input id="updates" type="checkbox" role="switch"><span></span></div></div>
     <div class="row"><span class="name" id="l-ui" data-t="ui"></span><div class="pick" data-pick="ui" role="radiogroup" aria-labelledby="l-ui"></div></div>
-    <div class="row wide"><label for="try"><span class="name" data-t="try"></span><span class="hint" id="tryHint"></span></label><textarea id="try" spellcheck="false"></textarea></div>
+    <div class="row wide"><label for="try"><span class="name" data-t="try"></span><span class="hint" id="tryHint"></span><span class="hint" id="tryState" role="status"></span></label><textarea id="try" spellcheck="false"></textarea></div>
     <div class="row"><div><span class="name" data-t="tour"></span><span class="hint" data-t="tourHint"></span></div><button class="plain" id="tour" data-t="tourGo"></button></div>
   </section>
 
@@ -341,8 +344,11 @@ const T = {
 const MAC = navigator.platform.startsWith('Mac');
 if (MAC) {
   Object.assign(T.ru, {
-    accessibility: ['Включи «Универсальный доступ»', 'Разреши tinylis распознавать горячие клавиши и вставлять текст. Если доступ уже включён, удали запись кнопкой «−» и добавь tinylis из «Программ» заново.', 'Открыть настройки macOS'],
-    keyboard: ['Горячие клавиши недоступны', 'Проверь разрешения tinylis в настройках macOS и перезапусти программу, если система попросит.', 'Проверить доступ'],
+    shortcut: 'Control + Shift + Пробел', inputAccess: 'Мониторинг ввода', ax: 'Универсальный доступ',
+    passive: 'Диктовка в буфер обмена', menu: 'Запусти диктовку через значок tinylis в строке меню',
+    limited: 'Вставь текст через ⌘V. Для автоматической вставки и исправления раскладки нужен «Универсальный доступ».',
+    needInput: 'Чтобы использовать отдельную клавишу, разреши «Мониторинг ввода».',
+    signals: { key: 'Клавиша сработала', listening: 'Идёт запись', working: 'Распознаю речь', copied: 'Скопировано. Нажми ⌘V', done: 'Текст вставлен', mic: 'Не удалось открыть микрофон', nothing: 'Не расслышал', hidden: 'Запись отменена или слишком короткая' },
     requestMic: ['Разреши доступ к микрофону', 'Микрофон нужен для диктовки. Звук обрабатывается на этом Mac.', 'Разрешить микрофон'],
     microphone: ['Микрофон недоступен', 'Включи tinylis в разделе «Микрофон», чтобы диктовать текст.', 'Открыть настройки macOS'],
     keyHint: 'Кроме ⌥, ⌘ и ⌃, клавиша перестанет работать в других программах', auto: 'Запускать при входе', autoHint: 'Значок появится в строке меню',
@@ -351,8 +357,11 @@ if (MAC) {
     s4Text: T.ru.s4Text.replace('у часов', 'в строке меню'),
   });
   Object.assign(T.en, {
-    accessibility: ['Enable Accessibility', 'Allow tinylis to detect shortcuts and insert text. If it is already enabled, remove it with “−” and add tinylis from Applications again.', 'Open System Settings'],
-    keyboard: ['Shortcuts unavailable', 'Check the permissions for tinylis in System Settings. Restart tinylis if macOS asks you to.', 'Check permissions'],
+    shortcut: 'Control + Shift + Space', inputAccess: 'Input Monitoring', ax: 'Accessibility',
+    passive: 'Dictation to clipboard', menu: 'Start dictation from the tinylis menu bar icon',
+    limited: 'Paste with ⌘V. Enable Accessibility for automatic insertion and layout correction.',
+    needInput: 'Allow Input Monitoring to use a single key.',
+    signals: { key: 'Shortcut detected', listening: 'Recording', working: 'Recognizing speech', copied: 'Copied. Press ⌘V', done: 'Text inserted', mic: 'Could not open the microphone', nothing: 'No speech detected', hidden: 'Recording cancelled or too short' },
     requestMic: ['Allow microphone access', 'Dictation uses the microphone. Audio stays on this Mac.', 'Allow microphone'],
     microphone: ['Microphone unavailable', 'Enable tinylis under Microphone to start dictating.', 'Open System Settings'],
     keyHint: 'Except for ⌥, ⌘ and ⌃, the key stops working in other programs', auto: 'Start at login', autoHint: 'The icon appears in the menu bar',
@@ -392,23 +401,28 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const STYLES = [['', 'usual'], ['dot', 'withDot'], ['nodot', 'withoutDot'], ['chat', 'chat']];
 let S = {}, keys = [], tricks = [], extra = [], step = 0, binding = null, bindSaid = {}, mics = [], open = [], missing = [], langs = [], lang = { ready: true }, version = '', page = 'general', heardAt = 0, saveLater = 0;
 
-let missingAccess = null;
+let permissions = { keyboard: 'full', trusted: true }, signal = '';
 
-function access(issue) {
-  missingAccess = issue;
-  $('access').hidden = !issue;
-  if (issue) {
-    const [title, hint, button] = (T[S.ui] || T.ru)[issue];
-    $('accessTitle').textContent = title;
-    $('accessHint').textContent = hint;
-    $('grant').textContent = button;
+function dictationKey(t) {
+  if (permissions.keyboard === 'shortcut') return t.shortcut;
+  return ([...keys, ...extra].find(k => k[0] === S.key) || keys[0])[S.ui === 'en' ? 2 : 1];
+}
+
+function showAccess(t) {
+  const { keyboard, trusted, mic } = permissions;
+  const blocked = keyboard === 'shortcut' || keyboard === 'menu';
+  $('access').hidden = keyboard === 'full' && !mic;
+  $('grantInput').hidden = !blocked || !!mic;
+  $('grantInput').textContent = t.inputAccess;
+  $('grant').hidden = trusted && !mic;
+  const title = keyboard === 'shortcut' ? t.how(t.shortcut, S.toggle) : t[keyboard];
+  const hint = [blocked && t.needInput, !trusted && t.limited].filter(Boolean).join(' ');
+  [$('accessTitle').textContent, $('accessHint').textContent, $('grant').textContent] = mic ? t[mic] : [title || '', hint, t.ax];
+  for (const b of document.querySelectorAll('[data-bind]')) {
+    b.disabled = b.dataset.bind === 'key' ? blocked : keyboard !== 'full';
+    if (b.disabled && b.dataset.bind === binding) binding = null;
   }
-  const blocked = issue === 'accessibility' || issue === 'keyboard';
-  for (const b of document.querySelectorAll('[data-bind]')) b.disabled = blocked;
-  if (blocked && binding) {
-    binding = null;
-    render();
-  }
+  $('tryState').textContent = t.signals[signal] || '';
 }
 
 function put(name, value) {
@@ -455,7 +469,8 @@ function build() {
   for (const name of SWITCHES) $(name).onchange = e => put(name, e.target.checked);
   $('addApp').onchange = e => { const name = e.target.value; put('apps', [...S.apps, { name, style: '', no_fix: false }]); $('appRows').lastChild.querySelector('select').focus(); };
   $('clear').onclick = () => post({ cmd: 'clear' });
-  $('grant').onclick = () => post({ cmd: 'grant' });
+  $('grant').onclick = () => post({ cmd: 'grant', input: false });
+  $('grantInput').onclick = () => post({ cmd: 'grant', input: true });
   onfocus = () => refresh();
   for (const b of document.querySelectorAll('[data-bind]')) b.onclick = () => { bindSaid = {}; binding = binding === b.dataset.bind ? null : b.dataset.bind; render(); if (binding) wait(); };
   $('tour').onclick = () => tour(0);
@@ -573,7 +588,7 @@ function said(list) {
 
 function render() {
   const t = T[S.ui] || T.ru, root = document.documentElement;
-  if (MAC) access(missingAccess);
+  if (MAC) showAccess(t);
   root.lang = S.ui;
   root.toggleAttribute('data-dark', S.theme === 'dark' || S.theme !== 'light' && systemDark.matches);
   const accent = PICKS_ACCENT.includes(S.accent) ? S.accent : 'coral';
@@ -614,7 +629,7 @@ function render() {
   praise();
   $('toggleHint').textContent = S.toggle ? t.pressHint : t.holdHint;
   $('updatesHint').textContent = t.updatesHint(version);
-  $('tryHint').textContent = t.tryHint(t.how(name([...keys, ...extra].find(k => k[0] === S.key) || keys[0]), S.toggle));
+  $('tryHint').textContent = permissions.keyboard === 'menu' ? t.menu : t.tryHint(t.how(dictationKey(t), S.toggle));
   $('font').value = S.font;
   const to = langs.some(l => l[0] === S.translate && l[0] !== S.speech) ? S.translate : '';
   $('translate').replaceChildren(new Option(t.noTranslate, ''), ...langs.filter(l => l[0] !== S.speech).map(l => { const n = l[S.ui === 'en' ? 2 : 1]; return new Option(n[0].toUpperCase() + n.slice(1), l[0]); }));
@@ -640,7 +655,7 @@ function render() {
 }
 
 function translation(to) {
-  const t = T[S.ui] || T.ru, key = ([...keys, ...extra].find(k => k[0] === S.key) || keys[0])[S.ui === 'en' ? 2 : 1];
+  const t = T[S.ui] || T.ru, key = dictationKey(t);
   const text = !to ? t.translateOff : lang.ready ? t.translateHow(key, !S.toggle, S.translate_always) : lang.failed ? t.translateFail : t.translateLoad(lang.got);
   if ($('translateHint').textContent !== text) $('translateHint').textContent = text;
   $('translateHint').classList.toggle('warn', Boolean(to && lang.failed && !lang.ready));
@@ -696,7 +711,8 @@ const app = {
     post({ cmd: 'lang' });
     if (!S.welcomed) tour(0);
   },
-  access,
+  access(state) { permissions = state; signal = ''; render(); },
+  signal(state) { signal = state; $('tryState').textContent = (T[S.ui] || T.ru).signals[state] || ''; },
   bound,
   mics(list) { if (JSON.stringify(list) !== JSON.stringify(mics)) { mics = list; heardAt = 0; render(); } },
   apps(list) { open = list; apps(); },
