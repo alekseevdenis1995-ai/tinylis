@@ -5,7 +5,7 @@ mod speller;
 mod window;
 
 pub use canvas::{Art, fonts, show};
-pub use speller::{in_password, in_speller, no_spelling, spelled};
+pub use speller::{in_speller, no_spelling, plain_field, spelled};
 pub use window::{Window, dress, finish_review, meter, open, open as open_review, reveal};
 
 use std::os::windows::process::CommandExt;
@@ -256,7 +256,7 @@ unsafe extern "system" fn key_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         let key = &*(lp.0 as *const KBDLLHOOKSTRUCT);
         if code >= 0 && key.dwExtraInfo != OWN {
             let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            if keys::pressed(key.vkCode, down) || down && stroke(key).is_some_and(keys::typed) {
+            if keys::pressed(key.vkCode, down) || down && !non_text_key(key.vkCode) && keys::typed(|| stroke(key)) {
                 return LRESULT(1);
             }
         }
@@ -264,13 +264,17 @@ unsafe extern "system" fn key_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     }
 }
 
-/// Что напечатает клавиша в раскладке текущего окна. None - сама по себе ничего (Shift, Ctrl и подобные).
-unsafe fn stroke(key: &KBDLLHOOKSTRUCT) -> Option<Stroke> {
+fn non_text_key(code: u32) -> bool {
+    let key = VIRTUAL_KEY(code as u16);
+    matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK | VK_SCROLL)
+        || (VK_LSHIFT.0..=VK_RMENU.0).contains(&key.0)
+}
+
+/// Что напечатает клавиша в раскладке текущего окна.
+unsafe fn stroke(key: &KBDLLHOOKSTRUCT) -> Stroke {
     let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
     let shift = held(VK_SHIFT);
-    Some(match VIRTUAL_KEY(key.vkCode as u16) {
-        VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK | VK_SCROLL => return None,
-        k if (VK_LSHIFT.0..=VK_RMENU.0).contains(&k.0) => return None,
+    match VIRTUAL_KEY(key.vkCode as u16) {
         _ if held(VK_CONTROL) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) => Stroke::Other,
         VK_BACK => Stroke::Back,
         VK_RETURN if !shift => Stroke::Enter,
@@ -287,7 +291,7 @@ unsafe fn stroke(key: &KBDLLHOOKSTRUCT) -> Option<Stroke> {
                 _ => Stroke::Other,
             }
         },
-    })
+    }
 }
 
 /// Поле, в которое идёт набор. У встроенного браузера оно в другом потоке, со своей раскладкой.

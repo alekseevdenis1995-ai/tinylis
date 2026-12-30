@@ -1,5 +1,5 @@
 //! Что означает нажатие: запись, исправление раскладки, отмена вставки. Сами нажатия приходят из `os`.
-//! Из набранного помнится только последнее слово, и только в памяти.
+//! Слово для автораскладки собирается только в проверенном поле и при явном включении.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -60,7 +60,10 @@ pub fn init(s: &Settings) -> Receiver<Cmd> {
 fn tricks(s: &Settings) {
     FIX.store(Settings::trick(&s.fix), Relaxed);
     UNDO.store(Settings::trick(&s.undo), Relaxed);
+    let mut last = LAST.lock().unwrap();
     AUTO.store(s.auto_fix, Relaxed);
+    last.forget();
+    last.keep.clear();
 }
 
 fn send(cmd: Cmd) {
@@ -224,7 +227,13 @@ fn handle(code: u32, down: bool, tricks: bool) -> bool {
 
 /// Клавиши исправления раскладки и отмены вставки.
 fn trick(code: u32, down: bool) -> bool {
-    let tapped = TAPS.lock().unwrap().tap(code, down, Instant::now()).map(|c| c | TWICE);
+    let twice = TWICE | if code == os::RIGHT_SHIFT { os::LEFT_SHIFT } else { code };
+    let tapped = if [FIX.load(Relaxed), UNDO.load(Relaxed)].contains(&twice) {
+        TAPS.lock().unwrap().tap(code, down, Instant::now()).map(|c| c | TWICE)
+    } else {
+        *TAPS.lock().unwrap() = Taps { down: None, last: None };
+        None
+    };
     for (key, work) in [(&FIX, fix as fn()), (&UNDO, || { undo(); })] {
         let key = key.load(Relaxed);
         let alone = key != 0 && key == code;
@@ -277,6 +286,7 @@ pub enum Stroke {
 
 /// Последнее набранное слово (с пробелами после него) и последняя вставка.
 struct Last {
+    revision: u64,
     word: String,
     window: isize,
     /// Начало слова мы не видели, до пробела его не трогаем.
@@ -292,16 +302,19 @@ struct Last {
 
 impl Last {
     const fn new() -> Last {
-        Last { word: String::new(), window: 0, broken: false, fixed: None, verdict: None, keep: Vec::new(), inserted: None }
+        Last { revision: 0, word: String::new(), window: 0, broken: false, fixed: None, verdict: None, keep: Vec::new(), inserted: None }
     }
 
     fn forget(&mut self) {
-        self.word.clear();
+        self.revision = self.revision.wrapping_add(1);
+        self.word = String::new();
+        self.window = 0;
         (self.broken, self.fixed, self.verdict, self.inserted) = (false, None, None, None);
     }
 
     /// Запоминает набранное. Some - слово закончено и его пора заменить.
     fn typed(&mut self, stroke: Stroke, front: impl Fn() -> isize) -> Option<(usize, String, bool)> {
+        self.revision = self.revision.wrapping_add(1);
         self.inserted = None;
         let ends = matches!(stroke, Stroke::Char(' ') | Stroke::Enter);
         match stroke {
@@ -335,47 +348,73 @@ impl Last {
 }
 
 /// Принимает набранное. true - нажатие показывать не надо: слово и сам символ уже вставлены исправленными.
-pub fn typed(stroke: Stroke) -> bool {
-    if crate::ui::reviewing() { return false; }
+pub fn typed(decode: impl FnOnce() -> Stroke) -> bool {
+    checked_input(|| {
+        let window = os::front();
+        if window == 0 { return None; }
+        let app = os::app(window);
+        if app.is_empty() || CODE_APPS.contains(&app.to_lowercase().as_str()) || settings::get().app(&app).is_some_and(|a| a.no_fix) {
+            return None;
+        }
+        (os::plain_field() && window == os::front()).then_some(window)
+    }, decode)
+}
+
+fn checked_input(field: impl FnOnce() -> Option<isize>, decode: impl FnOnce() -> Stroke) -> bool {
+    let window = if AUTO.load(Relaxed) && !crate::ui::reviewing() { field() } else { None };
     let mut last = LAST.lock().unwrap();
-    if let Some((count, word, cyrillic)) = last.typed(stroke, os::front) {
+    let Some(window) = window.filter(|_| AUTO.load(Relaxed)) else {
+        last.forget();
+        return false;
+    };
+    if last.window != window { last.forget(); }
+    let stroke = decode();
+    if let Some((count, word, cyrillic)) = last.typed(stroke, || window) {
         let enter = matches!(stroke, Stroke::Enter);
         os::replace(count, &if enter { word } else { word + " " }, enter);
         os::switch_layout(cyrillic);
         return true;
     }
-    if AUTO.load(Relaxed) && matches!(stroke, Stroke::Char(_) | Stroke::Back) && !last.broken && !last.word.ends_with(' ') && !last.word.is_empty() {
-        let word = last.word.clone();
-        os::in_speller(move || judge(&word));
+    if matches!(stroke, Stroke::Char(_) | Stroke::Back) && !last.broken && !last.word.ends_with(' ') && !last.word.is_empty() {
+        let revision = last.revision;
+        drop(last);
+        os::in_speller(move || judge(revision));
     }
     false
 }
 
 /// Решает по словарям, набрано ли слово не в той раскладке. Ответ нужен к пробелу, поэтому спрашиваем после каждой буквы.
-fn judge(word: &str) {
+fn judge(revision: u64) {
+    let current = {
+        let last = LAST.lock().unwrap();
+        if last.revision != revision || !AUTO.load(Relaxed) || last.keep.contains(&last.word) { return; }
+        last.word.clone()
+    };
+    let word = current.as_str();
     let s = settings::get();
     let native = s.native();
     let Some((typed, other, cyrillic)) = layout::suspicious(word, native == "uk") else { return };
-    let (window, kept) = {
-        let last = LAST.lock().unwrap();
-        (last.window, last.word != word || last.keep.iter().any(|k| k == word))
-    };
-    let app = os::app(window);
-    if kept || CODE_APPS.contains(&app.to_lowercase().as_str()) || s.app(&app).is_some_and(|a| a.no_fix) {
-        return;
-    }
     let (from, to) = if cyrillic { ("en", native) } else { (native, "en") };
-    if (typed.is_empty() || os::spelled(&typed, from) == Some(false)) && os::spelled(&other, to) == Some(true) && !os::in_password() {
+    if (typed.is_empty() || os::spelled(&typed, from) == Some(false)) && os::spelled(&other, to) == Some(true) {
         let new = layout::swap(word, native == "uk").0;
-        LAST.lock().unwrap().verdict = Some((word.into(), new, cyrillic));
+        let mut last = LAST.lock().unwrap();
+        if last.revision == revision && last.word == word && AUTO.load(Relaxed) {
+            last.verdict = Some((current, new, cyrillic));
+        }
     }
 }
 
 /// Меняет раскладку последнего слова, а если его нет - выделенного текста.
 fn fix() {
+    let target = os::front();
+    if FIX.load(Relaxed) == 0 || target == 0 || !os::plain_field() || os::front() != target {
+        LAST.lock().unwrap().forget();
+        return;
+    }
     let ukrainian = settings::get().native() == "uk";
     let mut last = LAST.lock().unwrap();
-    if last.word.is_empty() || os::front() != last.window {
+    if !AUTO.load(Relaxed) || last.word.is_empty() || target != last.window {
+        last.forget();
         drop(last);
         if let Some(cyrillic) = os::fix_selection(|text| layout::swap(text, ukrainian)) {
             os::switch_layout(cyrillic);
@@ -481,6 +520,36 @@ mod tests {
         assert_eq!(all(&[(l, true, 2000), (l, false, 2080), (l, true, 2900), (l, false, 2980)]), [0; 0], "слишком медленно");
         assert_eq!(all(&[(l, true, 5000), (l, true, 5400), (l, false, 5500), (l, true, 5600), (l, false, 5650)]), [0; 0], "удержание");
         assert_eq!(all(&[(l, true, 8000), (65, true, 8020), (65, false, 8040), (l, false, 8060), (l, true, 8100), (l, false, 8140)]), [0; 0], "заглавная буква");
+    }
+
+    #[test]
+    fn disabled_and_unverified_fields_never_decode_input() {
+        let _one = ONE.lock().unwrap();
+        let off = Settings::default();
+        let on = Settings { auto_fix: true, ..off.clone() };
+        for fix in ["off", "shift2"] {
+            tricks(&Settings { fix: fix.into(), ..off.clone() });
+            inserted(7, 3);
+            assert!(!checked_input(|| panic!("queried focus"), || panic!("decoded a key")));
+            assert!(LAST.lock().unwrap().inserted.is_none());
+        }
+        tricks(&on);
+        {
+            let mut last = LAST.lock().unwrap();
+            last.word = "example".into();
+            last.fixed = Some("example".into());
+            last.verdict = Some(("example".into(), "other".into(), true));
+        }
+        assert!(!checked_input(|| None, || panic!("decoded protected input")));
+        let last = LAST.lock().unwrap();
+        assert!(last.word.is_empty() && last.fixed.is_none() && last.verdict.is_none());
+        drop(last);
+        assert!(!checked_input(|| { tricks(&off); Some(7) }, || panic!("disabled during check")));
+        tricks(&on);
+        let mut decoded = false;
+        assert!(!checked_input(|| Some(7), || { decoded = true; Stroke::Other }));
+        assert!(decoded);
+        tricks(&off);
     }
 
     #[test]

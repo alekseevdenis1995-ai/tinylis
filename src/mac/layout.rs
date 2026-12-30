@@ -8,6 +8,7 @@ use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::*;
+use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement};
 use objc2_core_foundation::*;
 use objc2_core_graphics::CGEventFlags;
 use objc2_foundation::*;
@@ -120,7 +121,28 @@ pub fn no_spelling<'a>(languages: &[&'a str]) -> Vec<&'a str> {
     languages.iter().copied().filter(|l| !known.iter().any(|k| k == l)).collect()
 }
 
-/// Курсор в поле пароля.
-pub fn in_password() -> bool {
-    unsafe { IsSecureEventInputEnabled() != 0 }
+pub fn plain_field() -> bool {
+    fn attribute(element: &AXUIElement, key: &'static str) -> Result<CFRetained<CFType>, AXError> {
+        let mut value = std::ptr::null();
+        let result = unsafe { element.copy_attribute_value(&CFString::from_static_str(key), std::ptr::NonNull::from(&mut value)) };
+        if result != AXError::Success { return Err(result); }
+        let ptr = std::ptr::NonNull::new(value.cast_mut()).ok_or(AXError::NoValue)?;
+        Ok(unsafe { CFRetained::from_raw(ptr) })
+    }
+    unsafe {
+        if IsSecureEventInputEnabled() != 0 || !AXIsProcessTrusted() { return false; }
+        let system = AXUIElement::new_system_wide();
+        system.set_messaging_timeout(0.03);
+        let Ok(focus) = attribute(&system, "AXFocusedUIElement") else { return false };
+        let Some(field) = focus.downcast_ref::<AXUIElement>() else { return false };
+        field.set_messaging_timeout(0.03);
+        let Ok(role) = attribute(field, "AXRole") else { return false };
+        let Some(role) = role.downcast_ref::<CFString>() else { return false };
+        if !matches!(role.to_string().as_str(), "AXTextField" | "AXTextArea") { return false; }
+        match attribute(field, "AXSubrole") {
+            Ok(kind) => kind.downcast_ref::<CFString>().is_some_and(|v| matches!(v.to_string().as_str(), "AXSearchField" | "AXStandardTextField")),
+            Err(AXError::NoValue | AXError::AttributeUnsupported) => role.to_string() == "AXTextArea",
+            Err(_) => false,
+        }
+    }
 }

@@ -6,7 +6,7 @@ mod mic;
 mod window;
 
 pub use canvas::{Art, fonts, show};
-pub use layout::{fix_selection, in_password, in_speller, no_spelling, spelled, switch_layout};
+pub use layout::{fix_selection, in_speller, no_spelling, plain_field, spelled, switch_layout};
 pub use mic::{Mic, mics};
 pub use window::{Window, dress, finish_review, meter, open, open_review, reveal};
 
@@ -502,7 +502,7 @@ unsafe extern "C-unwind" fn on_key(_: CGEventTapProxy, kind: CGEventType, event:
         keys::listen_only(code, down);
         return pass;
     }
-    if keys::pressed(code, down) || kind == CGEventType::KeyDown && keys::typed(stroke(event, code)) { std::ptr::null_mut() } else { pass }
+    if keys::pressed(code, down) || kind == CGEventType::KeyDown && keys::typed(|| stroke(event, code)) { std::ptr::null_mut() } else { pass }
 }
 
 /// Что напечатает нажатие.

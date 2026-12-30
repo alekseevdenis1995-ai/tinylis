@@ -6,7 +6,8 @@ use std::sync::mpsc::{Sender, channel};
 
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_IsPasswordPropertyId};
+use windows::Win32::System::Variant::VT_BOOL;
 use windows::core::{HSTRING, Result};
 
 type Work = Box<dyn FnOnce() + Send>;
@@ -57,13 +58,22 @@ pub fn spelled(word: &str, language: &str) -> Option<bool> {
     })
 }
 
-/// Курсор в поле пароля. Если узнать не вышло, считаем, что да: лучше не исправить, чем испортить пароль.
-pub fn in_password() -> bool {
-    let ask = || unsafe {
-        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
-        ui.GetFocusedElement()?.CurrentIsPassword()
-    };
-    ask().map_or(true, |yes| yes.as_bool())
+/// Проверка в потоке COM. При задержке или отсутствии явного ответа пропускаем ввод.
+pub fn plain_field() -> bool {
+    let (tx, rx) = channel();
+    in_speller(move || {
+        let ask = || unsafe {
+            let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).ok()?;
+            let field = ui.GetFocusedElement().ok()?;
+            let role = field.CurrentControlType().ok()?;
+            if role != UIA_EditControlTypeId && role != UIA_DocumentControlTypeId { return None; }
+            let value = field.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, true).ok()?;
+            if value.Anonymous.Anonymous.vt != VT_BOOL || bool::try_from(&value).ok()? { return None; }
+            field.CurrentHasKeyboardFocus().ok()?.as_bool().then_some(())
+        };
+        let _ = tx.send(ask().is_some());
+    });
+    rx.recv_timeout(std::time::Duration::from_millis(30)).unwrap_or(false)
 }
 
 /// Языки, для которых в Windows нет словаря.
