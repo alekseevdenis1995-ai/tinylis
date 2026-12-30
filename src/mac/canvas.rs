@@ -221,10 +221,16 @@ pub fn show(status: Status) {
         Status::Copied => "copied",
         Status::Hidden => "hidden",
         Status::Done | Status::Original => "done",
-        Status::Hello | Status::NoUndo => "",
+        Status::Hello | Status::NoUndo | Status::Update => "",
     };
     super::signal(state);
     on_main(move || play(status));
+}
+
+pub fn notify_update() {
+    if !PLAYING.get() {
+        play(Status::Update);
+    }
 }
 
 fn play(status: Status) {

@@ -293,7 +293,11 @@ pub fn curl() -> Command {
 }
 
 pub fn notify_update(_: &str) {
-    on_main(refresh_tray);
+    on_main(|| {
+        refresh_tray();
+        window::page(|p| p.call("release", &update::state()));
+        canvas::notify_update();
+    });
 }
 
 pub fn cache() -> PathBuf {

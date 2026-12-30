@@ -508,6 +508,7 @@ pub fn cache() -> PathBuf {
 }
 
 pub fn notify_update(version: &str) {
+    window::notify_update();
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd(WINDOW.load(Relaxed)),

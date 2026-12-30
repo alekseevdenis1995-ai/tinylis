@@ -59,17 +59,18 @@ pub fn state() -> Option<(String, &'static str)> {
 }
 
 pub fn download(version: String) {
-    let file = {
+    let (file, reveal_only) = {
         let mut ready = READY.lock().unwrap();
         let Some(offer) = ready.as_mut().filter(|o| o.version == version && o.state != "loading") else { return };
+        let reveal_only = offer.state == "saved";
         offer.state = "loading";
-        offer.file.clone()
+        (offer.file.clone(), reveal_only)
     };
     std::thread::spawn(move || {
         let to = os::cache().join("update").join(&version).join(os::PACKAGE);
-        let ok = fetch(&file, &to);
+        let ok = if reveal_only { verified(&file, &to) } else { fetch(&file, &to) };
         if let Some(offer) = READY.lock().unwrap().as_mut().filter(|o| o.version == version) {
-            offer.state = if ok { "saved" } else { "failed" };
+            offer.state = if ok { "saved" } else if reveal_only { "available" } else { "failed" };
         }
         if ok {
             os::reveal_package(&to);
@@ -77,17 +78,21 @@ pub fn download(version: String) {
     });
 }
 
-fn fetch(file: &Asset, to: &std::path::Path) -> bool {
+fn verified(file: &Asset, path: &std::path::Path) -> bool {
     let Some(hash) = file.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")) else { return false };
-    let same = |path: &std::path::Path| std::fs::read(path).is_ok_and(|b| os::sha256(&b) == hash);
-    if same(to) {
+    std::fs::read(path).is_ok_and(|b| os::sha256(&b) == hash)
+}
+
+fn fetch(file: &Asset, to: &std::path::Path) -> bool {
+    if !file.digest.as_deref().is_some_and(|d| d.starts_with("sha256:")) { return false; }
+    if verified(file, to) {
         return true;
     }
     let part = to.with_extension("part");
     let Some(dir) = to.parent() else { return false };
     let kept = std::fs::create_dir_all(dir).is_ok()
         && curl(&["-o", &part.to_string_lossy(), &file.url]).is_some()
-        && same(&part)
+        && verified(file, &part)
         && std::fs::rename(&part, to).is_ok();
     if !kept {
         let _ = std::fs::remove_file(part);
@@ -135,6 +140,20 @@ mod tests {
             { "name": "setup.exe", "browser_download_url": url, "digest": "sha256:00" },
         ] });
         newer(answer.to_string().as_bytes(), "1.9.2", "setup.exe").map(|f| f.0)
+    }
+
+    #[test]
+    fn cached_package_must_still_match() {
+        let path = std::env::temp_dir().join(format!("tinylis-package-{}", std::process::id()));
+        let mut file = Asset { name: String::new(), url: String::new(), digest: None };
+        std::fs::write(&path, b"package").unwrap();
+        assert!(!verified(&file, &path));
+        file.digest = Some(format!("sha256:{}", os::sha256(b"package")));
+        assert!(verified(&file, &path));
+        std::fs::write(&path, b"changed").unwrap();
+        assert!(!verified(&file, &path));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!verified(&file, &path));
     }
 
     #[test]

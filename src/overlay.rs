@@ -22,6 +22,8 @@ pub enum Icon {
 pub enum Status {
     Hidden,
     Hello,
+    #[cfg(target_os = "macos")]
+    Update,
     Listening,
     Working,
     Done,
@@ -42,6 +44,8 @@ impl Status {
     fn note(self, s: &Settings) -> Option<(Icon, String)> {
         match self {
             Status::Hello => Some((Icon::Mic, s.how_to())),
+            #[cfg(target_os = "macos")]
+            Status::Update => Some((Icon::Mic, s.say("Новая версия в меню tinylis", "Update in the tinylis menu").into())),
             Status::NoMic => Some((Icon::Warn, s.say("Микрофон не найден, подключи его", "No microphone, plug one in").into())),
             Status::Nothing => Some((Icon::Warn, s.say("Не расслышал, повтори", "Didn’t catch that, try again").into())),
             Status::NoUndo => Some((Icon::Warn, s.say("Отменять нечего", "Nothing to undo").into())),

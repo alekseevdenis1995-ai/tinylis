@@ -40,6 +40,13 @@ impl HasWindowHandle for Host {
     }
 }
 
+pub fn notify_update() {
+    let h = HWND(WINDOW.load(Relaxed) as *mut _);
+    if !h.0.is_null() {
+        unsafe { let _ = PostMessageW(Some(h), WM_PENDING, WPARAM(0), LPARAM(0)); }
+    }
+}
+
 /// Открывает окно или поднимает уже открытое.
 pub fn open() {
     if OPEN.swap(true, Relaxed) {
