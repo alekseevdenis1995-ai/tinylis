@@ -12,6 +12,8 @@ use crate::{dict, history, keys, overlay, translate, update};
 #[serde(tag = "cmd", rename_all = "lowercase")]
 enum Ask {
     Ready,
+    Updates,
+    Download { version: String },
     #[cfg(target_os = "macos")]
     Grant { input: bool },
     Set { settings: Settings },
@@ -60,6 +62,11 @@ impl Page {
 
     fn answer(&mut self, ask: Ask) {
         match ask {
+            Ask::Updates => self.call("release", &update::state()),
+            Ask::Download { version } => {
+                update::download(version);
+                self.call("release", &update::state());
+            }
             #[cfg(target_os = "macos")]
             Ask::Grant { input } => os::grant(input),
             Ask::Ready => {
@@ -79,6 +86,7 @@ impl Page {
                 }));
                 #[cfg(target_os = "macos")]
                 self.call("access", &os::access());
+                self.call("release", &update::state());
                 os::reveal(&self.window);
                 let _ = self.web.focus();
             }

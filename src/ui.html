@@ -149,6 +149,9 @@
   #access { max-width: 620px; margin: 0 auto 20px; padding: 14px 16px; border: 1px solid var(--warn); border-radius: 8px; background: var(--field); }
   #access .hint { margin-top: 4px; }
   #access button { margin-top: 10px; }
+  #release { max-width: 620px; margin: 0 auto 18px; padding: 14px 16px; background: var(--field); border-radius: 8px; border: 1px solid var(--line); }
+  #release .add { margin-top: 0; }
+  .add:disabled { opacity: .55; }
   #tryState { color: var(--accent); }
   #fail { position: fixed; right: 24px; bottom: 24px; max-width: 380px; padding: 12px 16px; border-radius: 8px; background: var(--field); border: 1px solid var(--bad); color: var(--bad); }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
@@ -157,6 +160,10 @@
 <body>
 <nav id="nav"></nav>
 <main>
+  <div id="release" class="row" hidden>
+    <div role="status"><strong id="releaseName"></strong><span class="hint" id="releaseHint"></span></div>
+    <button class="add" id="download"></button>
+  </div>
   <div id="access" hidden>
     <div role="status"><strong id="accessTitle"></strong><span class="hint" id="accessHint"></span></div>
     <button class="add" id="grant"></button>
@@ -252,7 +259,8 @@ const T = {
     toggle: 'Как записывать', hold: 'Удерживать', press: 'Нажимать',
     holdHint: 'Говоришь, пока клавиша зажата', pressHint: 'Нажми, чтобы начать, и ещё раз, чтобы закончить. Esc отменяет',
     auto: 'Запускать вместе с Windows', autoHint: 'Значок появится у часов',
-    updates: 'Обновлять автоматически', updatesHint: v => `Новая версия скачается с GitHub и встанет, пока тебя нет за компьютером. Сейчас ${v}`,
+    updates: 'Сообщать о новых версиях', updatesHint: v => `Сейчас ${v}. Загрузка и установка только вручную.`,
+    releaseName: v => `Доступна версия ${v}`, available: ['Скачать', 'После загрузки откроется папка с файлом.'], loading: ['Загружаю…', 'Проверю файл по контрольной сумме GitHub.'], saved: ['Показать файл', 'Файл проверен. Открой его, чтобы установить обновление.'], failed: ['Повторить', 'Не удалось скачать или проверить файл.'],
     ui: 'Язык программы', try: 'Проба', tryHint: k => `Щёлкни в поле. ${k}`,
     own: 'Своя…', press1: 'Жду клавишу', bindHint: 'Нажми нужную клавишу. Esc отменяет', bindNo: 'Эта клавиша нужна для набора. Попробуй F1–F12, Insert или Pause', bindBusy: 'Эта клавиша уже занята другим действием',
     tour: 'Обучение', tourHint: 'Попробовать главное и настроить под себя', tourGo: 'Пройти',
@@ -299,7 +307,8 @@ const T = {
     toggle: 'How to record', hold: 'Hold', press: 'Press',
     holdHint: 'Speak while the key is down', pressHint: 'Press to start, press again to finish. Esc cancels',
     auto: 'Start with Windows', autoHint: 'The icon appears next to the clock',
-    updates: 'Update automatically', updatesHint: v => `New versions come from GitHub and install while you are away. Now ${v}`,
+    updates: 'Notify me about updates', updatesHint: v => `Current version ${v}. Download and install manually.`,
+    releaseName: v => `Version ${v} available`, available: ['Download', 'The folder will open once the file is ready.'], loading: ['Downloading…', 'The file will be checked against the GitHub checksum.'], saved: ['Show file', 'Verified. Open the file to install the update.'], failed: ['Retry', 'Could not download or verify the file.'],
     ui: 'Program language', try: 'Try it', tryHint: k => `Click the field. ${k}`,
     own: 'Other…', press1: 'Press a key', bindHint: 'Press the key you want. Esc cancels', bindNo: 'This key is needed for typing. Try F1–F12, Insert or Pause', bindBusy: 'This key is already used for something else',
     tour: 'Introduction', tourHint: 'Try the main things and set them up', tourGo: 'Start',
@@ -353,7 +362,6 @@ if (MAC) {
     microphone: ['Микрофон недоступен', 'Включи tinylis в разделе «Микрофон», чтобы диктовать текст.', 'Открыть настройки macOS'],
     keyHint: 'Кроме ⌥, ⌘ и ⌃, клавиша перестанет работать в других программах', auto: 'Запускать при входе', autoHint: 'Значок появится в строке меню',
     auto_: 'Как в macOS', micDefault: 'Как в macOS', bindNo: 'Эта клавиша нужна для набора. Попробуй F1–F12',
-    updates: 'Сообщать о новых версиях', updatesHint: v => `Пункт «Обновить» появится в меню программы. Сейчас ${v}`,
     s4Text: T.ru.s4Text.replace('у часов', 'в строке меню'),
   });
   Object.assign(T.en, {
@@ -366,7 +374,6 @@ if (MAC) {
     microphone: ['Microphone unavailable', 'Enable tinylis under Microphone to start dictating.', 'Open System Settings'],
     keyHint: 'Except for ⌥, ⌘ and ⌃, the key stops working in other programs', auto: 'Start at login', autoHint: 'The icon appears in the menu bar',
     auto_: 'Same as macOS', micDefault: 'Same as macOS', bindNo: 'This key is needed for typing. Try F1–F12',
-    updates: 'Tell me about new versions', updatesHint: v => `“Update” appears in the program menu. Now ${v}`,
     s4Text: T.en.s4Text.replace('near the clock', 'in the menu bar'),
   });
 }
@@ -425,6 +432,19 @@ function showAccess(t) {
   $('tryState').textContent = t.signals[signal] || '';
 }
 
+let offer = null;
+function release(state) {
+  offer = state;
+  $('release').hidden = !state;
+  if (!state) return;
+  const [v, status] = state, t = T[S.ui] || T.ru;
+  $('releaseName').textContent = t.releaseName(v);
+  [$('download').textContent, $('releaseHint').textContent] = t[status];
+  $('download').disabled = status === 'loading';
+  clearTimeout(release.timer);
+  if (status === 'loading') release.timer = setTimeout(() => post({ cmd: 'updates' }), 750);
+}
+
 function put(name, value) {
   S[name] = value;
   render();
@@ -471,7 +491,11 @@ function build() {
   $('clear').onclick = () => post({ cmd: 'clear' });
   $('grant').onclick = () => post({ cmd: 'grant', input: false });
   $('grantInput').onclick = () => post({ cmd: 'grant', input: true });
-  onfocus = () => refresh();
+  $('download').onclick = () => {
+    $('download').disabled = true;
+    post({ cmd: 'download', version: offer[0] });
+  };
+  onfocus = () => { refresh(); post({ cmd: 'updates' }); };
   for (const b of document.querySelectorAll('[data-bind]')) b.onclick = () => { bindSaid = {}; binding = binding === b.dataset.bind ? null : b.dataset.bind; render(); if (binding) wait(); };
   $('tour').onclick = () => tour(0);
   $('skip').onclick = leave;
@@ -629,6 +653,7 @@ function render() {
   praise();
   $('toggleHint').textContent = S.toggle ? t.pressHint : t.holdHint;
   $('updatesHint').textContent = t.updatesHint(version);
+  release(offer);
   $('tryHint').textContent = permissions.keyboard === 'menu' ? t.menu : t.tryHint(t.how(dictationKey(t), S.toggle));
   $('font').value = S.font;
   const to = langs.some(l => l[0] === S.translate && l[0] !== S.speech) ? S.translate : '';
@@ -701,6 +726,7 @@ const PICKS_ACCENT = ['coral', 'blue', 'green', 'violet', 'amber'];
 const GLOW = { coral: '#ff6b5e', blue: '#5aa9ff', green: '#4fcf8a', violet: '#b394ff', amber: '#ffb84d' };
 // отсюда страницей управляет программа
 const app = {
+  release,
   init(d) {
     ({ settings: S, keys, tricks, extra, mics, missing, langs, version } = d);
     const fonts = d.fonts.includes(S.font) ? d.fonts : [S.font, ...d.fonts];
