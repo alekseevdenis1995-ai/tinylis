@@ -152,6 +152,12 @@
   #release { max-width: 620px; margin: 0 auto 18px; padding: 14px 16px; background: var(--field); border-radius: 8px; border: 1px solid var(--line); }
   #release .add { margin-top: 0; }
   .add:disabled { opacity: .55; }
+  body[data-review] > nav, body[data-review] > main { display: none; }
+  #review { grid-column: 1 / -1; align-self: center; width: min(640px, 90%); margin: auto; padding: 24px 0; }
+  #review h1 { margin: 5px 0 8px; font-size: 26px; }
+  #reviewLang { color: var(--accent); font-weight: 600; }
+  #source { display: block; margin: 18px 0 12px; height: clamp(128px, 35vh, 360px); resize: none; padding: 16px; line-height: 1.55; font-size: 18px; }
+  #review .steps { padding-bottom: 0; }
   #tryState { color: var(--accent); }
   #fail { position: fixed; right: 24px; bottom: 24px; max-width: 380px; padding: 12px 16px; border-radius: 8px; background: var(--field); border: 1px solid var(--bad); color: var(--bad); }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
@@ -249,11 +255,26 @@
     <button class="add" id="add" data-t="add"></button>
   </section>
 </main>
+<div id="review" role="dialog" aria-labelledby="reviewTitle" aria-modal="true" hidden>
+  <div id="reviewLang"></div>
+  <h1 id="reviewTitle" data-t="reviewTitle"></h1>
+  <label for="source" class="hint" data-t="reviewHint"></label>
+  <textarea id="source" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+  <div id="destination" class="hint"></div>
+  <div class="steps">
+    <button id="cancelReview" class="quiet" data-t="cancelReview"></button>
+    <button id="keepSource" class="plain" data-t="keepSource"></button>
+    <button id="doTranslate" class="add" data-t="doTranslate"></button>
+  </div>
+</div>
 <div id="fail" role="alert" hidden></div>
 
 <script>
 const T = {
   ru: {
+    reviewTitle: 'Проверь текст перед переводом', reviewHint: 'Исправь слова, которые распознались неверно. Enter добавляет новую строку.',
+    reviewTarget: 'Если исходное окно потеряло фокус, текст попадёт в буфер обмена.', reviewCopy: 'Результат попадёт в буфер обмена. Вставь его через ⌘V.',
+    cancelReview: 'Отмена', keepSource: 'Без перевода', doTranslate: 'Перевести',
     general: 'Общие', speech: 'Распознавание', look: 'Внешний вид', mic: 'Микрофон', dict: 'Словарь', layout: 'Раскладка', apps: 'Программы', history: 'История',
     key: 'Клавиша диктовки', keyHint: 'Кроме Ctrl, клавиша перестанет работать в других программах',
     toggle: 'Как записывать', hold: 'Удерживать', press: 'Нажимать',
@@ -302,6 +323,9 @@ const T = {
     how: (k, t) => `${t ? 'Нажми' : 'Зажми'} ${k} и говори`,
   },
   en: {
+    reviewTitle: 'Review before translating', reviewHint: 'Correct any misheard words. Press Enter for a new line.',
+    reviewTarget: 'If the original window loses focus, the result goes to the clipboard.', reviewCopy: 'The result goes to the clipboard. Paste with ⌘V.',
+    cancelReview: 'Cancel', keepSource: 'Use original', doTranslate: 'Translate',
     general: 'General', speech: 'Recognition', look: 'Appearance', mic: 'Microphone', dict: 'Dictionary', layout: 'Layout', apps: 'Programs', history: 'History',
     key: 'Dictation key', keyHint: 'Except for Ctrl, the key stops working in other programs',
     toggle: 'How to record', hold: 'Hold', press: 'Press',
@@ -452,7 +476,48 @@ function put(name, value) {
   if (name === 'speech' || name === 'translate') post({ cmd: 'lang' });
 }
 
+let draftId = null, previousFocus = null;
+function review([id, text, lang, copy]) {
+  if (draftId === id) return;
+  draftId = id;
+  binding = null;
+  previousFocus = document.activeElement;
+  const t = T[S.ui] || T.ru;
+  const language = code => langs.find(l => l[0] === code)?.[S.ui === 'en' ? 2 : 1] || code;
+  $('reviewLang').textContent = [S.speech, lang].map(language).map(n => n[0].toUpperCase() + n.slice(1)).join(' → ');
+  $('destination').textContent = copy ? t.reviewCopy : t.reviewTarget;
+  document.body.toggleAttribute('data-review', true);
+  $('review').hidden = false;
+  $('source').value = text;
+  $('source').oninput();
+  $('source').focus();
+  $('source').setSelectionRange(text.length, text.length);
+}
+
+function finishReview(action) {
+  if (draftId === null || (action !== 'cancel' && !$('source').value.trim())) return;
+  const id = draftId, text = action === 'cancel' ? '' : $('source').value;
+  draftId = null;
+  $('source').value = '';
+  $('review').hidden = true;
+  document.body.toggleAttribute('data-review', false);
+  previousFocus?.focus({ preventScroll: true });
+  post({ cmd: 'review', id, action, text });
+}
+
 function build() {
+  $('source').oninput = () => $('doTranslate').disabled = $('keepSource').disabled = !$('source').value.trim();
+  $('doTranslate').onclick = () => finishReview('translate');
+  $('keepSource').onclick = () => finishReview('original');
+  $('cancelReview').onclick = () => finishReview('cancel');
+  $('review').onkeydown = e => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') finishReview('cancel');
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      finishReview('translate');
+    }
+  };
   for (const [id, glyph] of Object.entries(PAGES)) {
     const b = el('button', { onclick: () => go(id) }, icon(id, glyph), el('span'));
     b.dataset.page = id;
@@ -727,6 +792,7 @@ const GLOW = { coral: '#ff6b5e', blue: '#5aa9ff', green: '#4fcf8a', violet: '#b3
 // отсюда страницей управляет программа
 const app = {
   release,
+  review,
   init(d) {
     ({ settings: S, keys, tricks, extra, mics, missing, langs, version } = d);
     const fonts = d.fonts.includes(S.font) ? d.fonts : [S.font, ...d.fonts];
