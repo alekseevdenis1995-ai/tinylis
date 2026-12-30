@@ -75,9 +75,6 @@ impl Mic {
         if access().is_some() {
             return Err("нет доступа к микрофону".into());
         }
-        if mics().is_empty() {
-            return Err("микрофонов нет".into());
-        }
         if id.is_empty() { Mic::start("") } else { Mic::start(id).or_else(|_| Mic::start("")) }
     }
 

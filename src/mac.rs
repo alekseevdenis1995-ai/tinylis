@@ -39,6 +39,7 @@ pub type Result<T> = std::result::Result<T, String>;
 /// Клавиши на выбор: имя в файле, код macOS, подписи по-русски и по-английски.
 pub const KEYS: &[Key] = &[
     ("ropt", 61, "правый ⌥ Option", "Right ⌥ Option"),
+    ("system", 0x10000, "Control + Shift + Пробел", "Control + Shift + Space"),
     ("rcmd", 54, "правый ⌘ Command", "Right ⌘ Command"),
     ("rctrl", 62, "правый ⌃ Control", "Right ⌃ Control"),
     ("f8", 100, "F8", "F8"),
@@ -137,12 +138,7 @@ define_class!(
     impl Delegate {
         #[unsafe(method(dictate:))]
         fn dictate(&self, _sender: Option<&AnyObject>) {
-            if !RECORDING.get() && mic::access().is_some() {
-                open();
-                grant(false);
-            } else {
-                keys::from_menu(RECORDING.get());
-            }
+            dictate();
         }
 
         #[unsafe(method(openSettings:))]
@@ -241,6 +237,43 @@ pub fn tray_recording(on: bool) {
     on_main(move || {
         RECORDING.set(on);
         refresh_tray();
+        window::page(|p| {
+            p.meter = None;
+            p.call("recording", &on);
+        });
+    });
+}
+
+pub fn recording() -> bool {
+    RECORDING.get()
+}
+
+pub fn dictate() {
+    if !recording() && mic::access().is_some() {
+        grant(false);
+    } else {
+        keys::from_menu(recording());
+    }
+}
+
+pub fn elapsed(seconds: u64) {
+    on_main(move || {
+        if !recording() { return; }
+        let time = format!("{}:{:02}", seconds / 60, seconds % 60);
+        ITEM.with(|item| {
+            if let Some(button) = item.get().and_then(|i| i.button(main_thread())) {
+                button.setTitle(&NSString::from_str(&format!(" ● {time}")));
+            }
+        });
+        window::page(|p| p.call("elapsed", &time));
+    });
+}
+
+pub fn mic_error(error: String) {
+    on_main(move || {
+        let s = settings::get();
+        let text = format!("{} ({error})", s.say("Не удалось записать звук", "Recording failed"));
+        window::page(|p| p.call("fail", &text));
     });
 }
 
@@ -294,7 +327,8 @@ pub fn refresh_tray() {
     ITEM.with(|item| {
         let Some(item) = item.get() else { return };
         if let Some(button) = item.button(mtm) {
-            button.setTitle(&NSString::from_str(&update::ready().map_or(String::new(), |v| format!(" ↑ {v}"))));
+            let label = if recording { " ● 0:00".into() } else { update::ready().map_or(String::new(), |v| format!(" ↑ {v}")) };
+            button.setTitle(&NSString::from_str(&label));
             let picture = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str("waveform"), Some(&NSString::from_str("tinylis")));
             button.setImage(picture.as_deref());
             button.setContentTintColor(recording.then(NSColor::systemRedColor).as_deref());
@@ -369,16 +403,16 @@ pub fn access() -> Access {
             keys::reset();
         }
         active = can_listen && listen(trusted);
-        if active {
-            if SHORTCUT.take().is_some() {
-                keys::reset();
-            }
-        } else if SHORTCUT.with_borrow(Option::is_none) {
-            let manager = GlobalHotKeyManager::new().ok().filter(|manager| manager.register(shortcut()).is_ok());
-            SHORTCUT.set(manager);
-        }
     }
-    let keyboard = match (active, trusted, SHORTCUT.with_borrow(Option::is_some)) {
+    let system = settings::get().key == "system";
+    if !active || system {
+        if SHORTCUT.with_borrow(Option::is_none) {
+            SHORTCUT.set(GlobalHotKeyManager::new().ok().filter(|m| m.register(shortcut()).is_ok()));
+        }
+    } else if SHORTCUT.take().is_some() {
+        keys::reset();
+    }
+    let keyboard = match (active && !system, trusted, SHORTCUT.with_borrow(Option::is_some)) {
         (true, true, _) => "full",
         (true, false, _) => "passive",
         (false, _, true) => "shortcut",
@@ -448,6 +482,9 @@ unsafe extern "C-unwind" fn on_key(_: CGEventTapProxy, kind: CGEventType, event:
         return pass;
     }
     let code = CGEvent::integer_value_field(event, CGEventField::KeyboardEventKeycode) as u32;
+    if code == 49 && SHORTCUT.with_borrow(Option::is_some) && CGEvent::flags(event).contains(CGEventFlags::MaskControl | CGEventFlags::MaskShift) {
+        return pass;
+    }
     let down = match kind {
         CGEventType::KeyDown => true,
         CGEventType::KeyUp => false,

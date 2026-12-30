@@ -19,6 +19,8 @@ enum Ask {
     Review { id: u32, text: String, action: Decision },
     #[cfg(target_os = "macos")]
     Grant { input: bool },
+    #[cfg(target_os = "macos")]
+    Dictate,
     Set { settings: Settings },
     Autostart { on: bool },
     Dict { rows: Vec<(String, String)> },
@@ -121,6 +123,11 @@ impl Page {
             }
             #[cfg(target_os = "macos")]
             Ask::Grant { input } => os::grant(input),
+            #[cfg(target_os = "macos")]
+            Ask::Dictate => {
+                self.meter = None;
+                os::dictate();
+            }
             Ask::Ready => {
                 let names = |keys: &[Key]| keys.iter().map(|&(id, _, ru, en)| (id, ru, en)).collect::<Vec<_>>();
                 self.call("init", &serde_json::json!({
@@ -137,7 +144,10 @@ impl Page {
                     "rows": dict::rows(&dict::read()),
                 }));
                 #[cfg(target_os = "macos")]
-                self.call("access", &os::access());
+                {
+                    self.call("access", &os::access());
+                    self.call("recording", &os::recording());
+                }
                 self.pending();
                 os::reveal(&self.window);
                 let _ = self.web.focus();
@@ -152,7 +162,10 @@ impl Page {
                 #[cfg(windows)]
                 os::tray_recording(false);
                 #[cfg(target_os = "macos")]
-                os::refresh_tray();
+                {
+                    self.call("access", &os::access());
+                    os::refresh_tray();
+                }
                 os::dress(&self.window, &new);
                 if mic_changed && self.meter.is_some() {
                     self.meter = Mic::open(&new.mic).ok();
@@ -187,6 +200,12 @@ impl Page {
 
     /// Громкость за последние 50 мс. Микрофон открывается здесь же, поэтому подключённый на ходу оживает сам.
     pub fn level(&mut self) {
+        #[cfg(target_os = "macos")]
+        if os::recording() {
+            self.meter = None;
+            self.call("level", &overlay::level());
+            return;
+        }
         if self.meter.is_none() {
             self.meter = Mic::open(&settings::get().mic).ok();
         }

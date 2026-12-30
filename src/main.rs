@@ -90,8 +90,10 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
                 show(Status::Hidden);
                 continue;
             }
-            Err(_) => {
+            Err(_error) => {
                 show(Status::NoMic);
+                #[cfg(target_os = "macos")]
+                os::mic_error(_error);
                 continue;
             }
         };
@@ -156,11 +158,13 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
 /// Пишет до команды «стоп». None - отмена.
 fn record(rx: &Receiver<Cmd>) -> os::Result<Option<Vec<f32>>> {
     let s = settings::get();
-    let mic = Mic::open(&s.mic)?;
     overlay::set_translating(s.target().is_some() && s.translate_always);
     overlay::set_level(0.0);
-    show(Status::Listening);
     os::tray_recording(true);
+    let mic = Mic::open(&s.mic)?;
+    show(Status::Listening);
+    #[cfg(target_os = "macos")]
+    let mut last_sound = std::time::Instant::now();
     let mut pcm = Vec::new();
     loop {
         std::thread::sleep(Duration::from_millis(10));
@@ -168,6 +172,17 @@ fn record(rx: &Receiver<Cmd>) -> os::Result<Option<Vec<f32>>> {
         mic.read(&mut pcm)?;
         if pcm.len() > had {
             overlay::set_level(overlay::loudness(&pcm[had..]));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if pcm.len() > had {
+                last_sound = std::time::Instant::now();
+                if pcm.len() / 16000 != had / 16000 {
+                    os::elapsed((pcm.len() / 16000) as u64);
+                }
+            } else if last_sound.elapsed() > Duration::from_secs(4) {
+                return Err(s.say("от микрофона нет данных", "no microphone data").into());
+            }
         }
         match rx.try_recv() {
             Ok(Cmd::Stop) => break,
