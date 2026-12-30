@@ -168,10 +168,12 @@ pub fn shortcut(down: bool) {
 
 #[cfg(any(target_os = "macos", test))]
 pub fn from_menu(recording: bool) {
+    if crate::ui::reviewing() { return; }
     send(if recording { Cmd::Stop } else { Cmd::Start(0) });
 }
 
 fn handle(code: u32, down: bool, tricks: bool) -> bool {
+    if crate::ui::reviewing() { return false; }
     if caught(code, down, Instant::now()) {
         return true;
     }
@@ -333,6 +335,7 @@ impl Last {
 
 /// Принимает набранное. true - нажатие показывать не надо: слово и сам символ уже вставлены исправленными.
 pub fn typed(stroke: Stroke) -> bool {
+    if crate::ui::reviewing() { return false; }
     let mut last = LAST.lock().unwrap();
     if let Some((count, word, cyrillic)) = last.typed(stroke, os::front) {
         let enter = matches!(stroke, Stroke::Enter);

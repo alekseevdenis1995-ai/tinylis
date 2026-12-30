@@ -1,6 +1,8 @@
 //! Окно настроек: страница ui.html во встроенном браузере системы. Само окно создаёт `os`.
 
 use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, mpsc};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use wry::{WebView, WebViewBuilder};
 
 use crate::os::{self, EXTRA, KEYS, Mic, TRICKS, Window};
@@ -14,6 +16,7 @@ enum Ask {
     Ready,
     Updates,
     Download { version: String },
+    Review { id: u32, text: String, action: Decision },
     #[cfg(target_os = "macos")]
     Grant { input: bool },
     Set { settings: Settings },
@@ -32,6 +35,41 @@ enum Ask {
     Bind { trick: bool },
 }
 
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Decision {
+    Translate,
+    Original,
+    Cancel,
+}
+
+struct Draft {
+    id: u32,
+    target: isize,
+    text: String,
+    lang: &'static str,
+    reply: mpsc::Sender<(String, bool)>,
+}
+
+static DRAFT: Mutex<Option<Draft>> = Mutex::new(None);
+static NEXT: AtomicU32 = AtomicU32::new(1);
+
+pub fn reviewing() -> bool {
+    DRAFT.lock().unwrap().is_some()
+}
+
+pub fn cancel_review() {
+    DRAFT.lock().unwrap().take();
+}
+
+pub fn review(text: String, lang: &'static str, target: isize) -> Option<(String, bool)> {
+    let (reply, result) = mpsc::channel();
+    let id = NEXT.fetch_add(1, Relaxed);
+    *DRAFT.lock().unwrap() = Some(Draft { id, target, text, lang, reply });
+    os::open_review();
+    result.recv().ok()
+}
+
 /// Страница; `ask` получает её сообщения, их надо передать в [`Page::hear`].
 pub fn page<'a>(web: WebViewBuilder<'a>, ask: impl Fn(String) + 'static) -> WebViewBuilder<'a> {
     let back = if settings::get().dark() { (0x22, 0x22, 0x26, 255) } else { (0xF6, 0xF6, 0xF7, 255) };
@@ -48,6 +86,13 @@ pub struct Page {
 }
 
 impl Page {
+    pub fn pending(&self) {
+        self.call("release", &update::state());
+        if let Some(draft) = DRAFT.lock().unwrap().as_ref() {
+            self.call("review", &(draft.id, &draft.text, draft.lang, draft.target == 0));
+        }
+    }
+
     pub fn call(&self, name: &str, value: &impl Serialize) {
         let value = serde_json::to_string(value).unwrap_or("null".into());
         let _ = self.web.evaluate_script(&format!("app.{name}({value})"));
@@ -62,6 +107,13 @@ impl Page {
 
     fn answer(&mut self, ask: Ask) {
         match ask {
+            Ask::Review { id, text, action } => {
+                let Some(draft) = DRAFT.lock().unwrap().take_if(|d| d.id == id) else { return };
+                os::finish_review(&self.window, draft.target);
+                if action != Decision::Cancel && !text.trim().is_empty() {
+                    let _ = draft.reply.send((text.trim().to_owned(), action == Decision::Translate));
+                }
+            }
             Ask::Updates => self.call("release", &update::state()),
             Ask::Download { version } => {
                 update::download(version);
@@ -86,7 +138,7 @@ impl Page {
                 }));
                 #[cfg(target_os = "macos")]
                 self.call("access", &os::access());
-                self.call("release", &update::state());
+                self.pending();
                 os::reveal(&self.window);
                 let _ = self.web.focus();
             }

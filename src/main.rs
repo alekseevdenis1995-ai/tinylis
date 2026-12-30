@@ -107,16 +107,28 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
             continue;
         }
         let mut original = false;
-        let mut text = settings.finish(text, &os::app(target), |text| {
-            if !overlay::translating() || text.is_empty() {
+        let mut cancelled = false;
+        let mut reviewed = false;
+        let app = if target == 0 { String::new() } else { os::app(target) };
+        let mut text = settings.finish(text, &app, |text| {
+            let Some(lang) = settings.target().filter(|_| overlay::translating() && !text.is_empty()) else {
                 return text;
-            }
+            };
+            show(Status::Hidden);
+            let Some((text, translate)) = ui::review(text, lang, target) else {
+                cancelled = true;
+                return String::new();
+            };
+            reviewed = true;
+            if !translate { return text; }
+            show(Status::Working);
             translate::text(&settings, &text).unwrap_or_else(|| {
                 original = true;
                 translate::prepare();
                 text
             })
         });
+        if cancelled { continue; }
         if text.is_empty() {
             show(Status::Nothing);
             continue;
@@ -125,7 +137,13 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
         if !text.ends_with('\n') {
             text.push(' ');
         }
-        if os::type_text(target, &text) {
+        if reviewed && target != 0 {
+            for _ in 0..15 {
+                if os::front() == target { break; }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        if target != 0 && os::type_text(target, &text) {
             keys::inserted(target, text.chars().count());
             show(if original { Status::Original } else { Status::Done });
         } else {

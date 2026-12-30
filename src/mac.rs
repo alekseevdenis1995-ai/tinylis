@@ -8,7 +8,7 @@ mod window;
 pub use canvas::{Art, fonts, show};
 pub use layout::{fix_selection, in_password, in_speller, no_spelling, spelled, switch_layout};
 pub use mic::{Mic, mics};
-pub use window::{Window, dress, meter, open, reveal};
+pub use window::{Window, dress, finish_review, meter, open, open_review, reveal};
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;

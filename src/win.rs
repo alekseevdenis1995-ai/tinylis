@@ -6,7 +6,7 @@ mod window;
 
 pub use canvas::{Art, fonts, show};
 pub use speller::{in_password, in_speller, no_spelling, spelled};
-pub use window::{Window, dress, meter, open, reveal};
+pub use window::{Window, dress, finish_review, meter, open, open as open_review, reveal};
 
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;

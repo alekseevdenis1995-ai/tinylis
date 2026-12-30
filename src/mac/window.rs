@@ -48,10 +48,22 @@ pub fn open() {
     if let Some(window) = OPEN.with_borrow(|open| open.as_ref().map(|o| o.page.window.clone())) {
         window.deminiaturize(None);
         reveal(&window);
+        page(|p| p.pending());
         return;
     }
     if let Err(e) = create() {
+        ui::cancel_review();
         super::alert(&format!("{}: {e}", settings::get().say("Не удалось открыть настройки", "Could not open settings")));
+    }
+}
+
+pub fn open_review() {
+    on_main(open);
+}
+
+pub fn finish_review(window: &Window, target: isize) {
+    if window.windowNumber() != target && window.isKeyWindow() {
+        NSApplication::sharedApplication(main_thread()).hide(None);
     }
 }
 
@@ -78,6 +90,7 @@ fn create() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Закрывает окно, дав странице дослать недописанное слово словаря.
 pub fn close() {
+    ui::cancel_review();
     page(|p| p.call("flush", &()));
     every(0.15, false, |_| {
         if let Some(open) = OPEN.take() {

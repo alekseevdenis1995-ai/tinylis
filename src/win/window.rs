@@ -23,6 +23,7 @@ pub type Window = HWND;
 
 const WM_ASK: u32 = WM_APP;
 const WM_BYE: u32 = WM_APP + 1;
+const WM_PENDING: u32 = WM_APP + 2;
 const TIMER_LEVEL: usize = 1;
 const TIMER_MICS: usize = 2;
 const TIMER_BYE: usize = 3;
@@ -44,15 +45,17 @@ pub fn open() {
     if OPEN.swap(true, Relaxed) {
         let h = HWND(WINDOW.load(Relaxed) as *mut _);
         unsafe {
-            if IsIconic(h).as_bool() {
+            if IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() {
                 let _ = ShowWindow(h, SW_RESTORE);
             }
             let _ = SetForegroundWindow(h);
+            let _ = PostMessageW(Some(h), WM_PENDING, WPARAM(0), LPARAM(0));
         }
         return;
     }
     std::thread::spawn(|| {
         let done = run();
+        ui::cancel_review();
         WINDOW.store(0, Relaxed);
         OPEN.store(false, Relaxed);
         if let Err(e) = done {
@@ -103,6 +106,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             match (msg.message, msg.wParam.0) {
+                (WM_PENDING, _) => page.pending(),
                 (WM_BYE, _) => {
                     // страница успевает дослать недописанное слово словаря
                     page.call("flush", &());
@@ -126,6 +130,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         CoUninitialize();
     }
     Ok(())
+}
+
+pub fn finish_review(&window: &HWND, target: isize) {
+    if target != window.0 as isize && super::front() == window.0 as isize {
+        unsafe { let _ = ShowWindow(window, SW_HIDE); }
+    }
 }
 
 pub fn reveal(&window: &HWND) {
