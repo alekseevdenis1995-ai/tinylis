@@ -7,7 +7,7 @@ use std::sync::mpsc::{Sender, channel};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_IsPasswordPropertyId};
-use windows::Win32::System::Variant::VT_BOOL;
+use windows::Win32::System::Variant::{VARIANT, VT_BOOL};
 use windows::core::{HSTRING, Result};
 
 type Work = Box<dyn FnOnce() + Send>;
@@ -58,6 +58,10 @@ pub fn spelled(word: &str, language: &str) -> Option<bool> {
     })
 }
 
+fn explicitly_unprotected(value: &VARIANT) -> bool {
+    unsafe { value.Anonymous.Anonymous.vt == VT_BOOL && value.Anonymous.Anonymous.Anonymous.boolVal.0 == 0 }
+}
+
 /// Проверка в потоке COM. При задержке или отсутствии явного ответа пропускаем ввод.
 pub fn plain_field() -> bool {
     let (tx, rx) = channel();
@@ -68,7 +72,7 @@ pub fn plain_field() -> bool {
             let role = field.CurrentControlType().ok()?;
             if role != UIA_EditControlTypeId && role != UIA_DocumentControlTypeId { return None; }
             let value = field.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, true).ok()?;
-            if value.Anonymous.Anonymous.vt != VT_BOOL || bool::try_from(&value).ok()? { return None; }
+            if !explicitly_unprotected(&value) { return None; }
             field.CurrentHasKeyboardFocus().ok()?.as_bool().then_some(())
         };
         let _ = tx.send(ask().is_some());
@@ -84,6 +88,14 @@ pub fn no_spelling(languages: &[&'static str]) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_explicit_false_allows_text_input() {
+        assert!(explicitly_unprotected(&VARIANT::from(false)));
+        assert!(!explicitly_unprotected(&VARIANT::from(true)));
+        assert!(!explicitly_unprotected(&VARIANT::default()));
+        assert!(!explicitly_unprotected(&VARIANT::from(0i32)));
+    }
 
     #[test]
     fn knows_words() {

@@ -61,9 +61,10 @@ fn tricks(s: &Settings) {
     FIX.store(Settings::trick(&s.fix), Relaxed);
     UNDO.store(Settings::trick(&s.undo), Relaxed);
     let mut last = LAST.lock().unwrap();
-    AUTO.store(s.auto_fix, Relaxed);
+    if AUTO.swap(s.auto_fix, Relaxed) != s.auto_fix || !s.auto_fix {
+        last.keep.clear();
+    }
     last.forget();
-    last.keep.clear();
 }
 
 fn send(cmd: Cmd) {
@@ -363,7 +364,7 @@ pub fn typed(decode: impl FnOnce() -> Stroke) -> bool {
 fn checked_input(field: impl FnOnce() -> Option<isize>, decode: impl FnOnce() -> Stroke) -> bool {
     let window = if AUTO.load(Relaxed) && !crate::ui::reviewing() { field() } else { None };
     let mut last = LAST.lock().unwrap();
-    let Some(window) = window.filter(|_| AUTO.load(Relaxed)) else {
+    let Some(window) = window.filter(|_| AUTO.load(Relaxed) && !crate::ui::reviewing()) else {
         last.forget();
         return false;
     };
@@ -544,7 +545,17 @@ mod tests {
         let last = LAST.lock().unwrap();
         assert!(last.word.is_empty() && last.fixed.is_none() && last.verdict.is_none());
         drop(last);
+        let pending = {
+            let mut last = LAST.lock().unwrap();
+            last.word = "example".into();
+            last.keep.push("example".into());
+            last.revision
+        };
         assert!(!checked_input(|| { tricks(&off); Some(7) }, || panic!("disabled during check")));
+        judge(pending);
+        let last = LAST.lock().unwrap();
+        assert!(last.keep.is_empty() && last.word.is_empty() && last.verdict.is_none());
+        drop(last);
         tricks(&on);
         let mut decoded = false;
         assert!(!checked_input(|| Some(7), || { decoded = true; Stroke::Other }));
