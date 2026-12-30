@@ -40,7 +40,7 @@ impl HasWindowHandle for Host {
     }
 }
 
-pub fn notify_update() {
+pub fn notify_pending() {
     let h = HWND(WINDOW.load(Relaxed) as *mut _);
     if !h.0.is_null() {
         unsafe { let _ = PostMessageW(Some(h), WM_PENDING, WPARAM(0), LPARAM(0)); }

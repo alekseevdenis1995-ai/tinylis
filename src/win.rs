@@ -118,6 +118,9 @@ const WM_SETTINGS: u32 = WM_APP + 2;
 const MENU_SETTINGS: usize = 1;
 const MENU_EXIT: usize = 2;
 const MENU_UPDATE: usize = 3;
+const MENU_SPEECH: usize = 10;
+const SPEECH: [&str; 4] = ["layout", "ru", "en", "uk"];
+static DICTATION_LAYOUT: AtomicU32 = AtomicU32::new(0);
 
 fn hwnd(h: isize) -> HWND {
     HWND(h as *mut _)
@@ -208,6 +211,16 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     MENU_SETTINGS => open(),
                     MENU_EXIT => PostQuitMessage(0),
                     MENU_UPDATE => open(),
+                    id if (MENU_SPEECH..MENU_SPEECH + SPEECH.len()).contains(&id) => {
+                        let mut s = settings::get();
+                        set_speech(&mut s, SPEECH[id - MENU_SPEECH]);
+                        if let Err(e) = settings::set(s.clone()) {
+                            alert(&format!("{}: {e}", s.say("Язык не сохранился", "Could not save language")));
+                        }
+                        keys::apply(&s);
+                        crate::translate::prepare();
+                        window::notify_pending();
+                    }
                     _ => {}
                 }
             }
@@ -236,6 +249,15 @@ unsafe fn menu(h: HWND) -> usize {
         let s = settings::get();
         let Ok(menu) = CreatePopupMenu() else { return 0 };
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, &HSTRING::from(s.say("Настройки", "Settings")));
+        if let Ok(languages) = CreatePopupMenu() {
+            let selected = if s.follow_layout { "layout" } else { s.speech() };
+            let labels = [s.say("По раскладке Windows", "Follow Windows keyboard layout"), "Русский", "English", "Українська"];
+            for (i, label) in labels.into_iter().enumerate() {
+                let flags = if SPEECH[i] == selected { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let _ = AppendMenuW(languages, flags, MENU_SPEECH + i, &HSTRING::from(label));
+            }
+            let _ = AppendMenuW(menu, MF_POPUP, languages.0 as usize, &HSTRING::from(s.say("Язык речи", "Speech language")));
+        }
         if let Some(version) = update::ready() {
             let _ = AppendMenuW(menu, MF_STRING, MENU_UPDATE, &HSTRING::from(format!("{} {version}…", s.say("Новая версия", "New version"))));
         }
@@ -304,6 +326,33 @@ fn focused() -> HWND {
 /// Окно, в котором сейчас работает пользователь.
 pub fn front() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
+}
+
+fn set_speech(s: &mut Settings, choice: &str) {
+    s.follow_layout = choice == "layout";
+    if !s.follow_layout { s.speech = choice.into(); }
+}
+
+fn layout_language(id: u32) -> Option<&'static str> {
+    match id & 0x3ff {
+        0x19 => Some("ru"),
+        0x09 => Some("en"),
+        0x22 => Some("uk"),
+        _ => None,
+    }
+}
+
+pub fn dictation_language() -> Option<&'static str> {
+    layout_language(DICTATION_LAYOUT.load(Relaxed))
+}
+
+pub fn capture_layout(target: isize) {
+    let id = unsafe {
+        let field = if front() == target { focused() } else { hwnd(target) };
+        let thread = GetWindowThreadProcessId(field, None);
+        if thread == 0 { 0 } else { GetKeyboardLayout(thread).0 as usize as u32 }
+    };
+    DICTATION_LAYOUT.store(id, Relaxed);
 }
 
 pub fn title(target: isize) -> String {
@@ -512,7 +561,7 @@ pub fn cache() -> PathBuf {
 }
 
 pub fn notify_update(version: &str) {
-    window::notify_update();
+    window::notify_pending();
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd(WINDOW.load(Relaxed)),
@@ -663,6 +712,28 @@ impl Drop for Mic {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn language_uses_layout_only_when_selected() {
+        use super::*;
+        assert_eq!(layout_language(0x0419), Some("ru"));
+        assert_eq!(layout_language(0x0809), Some("en"));
+        assert_eq!(layout_language(0x04220422), Some("uk"));
+        assert_eq!(layout_language(0x0407), None);
+        assert_eq!(layout_language(0), None);
+        let old = DICTATION_LAYOUT.swap(0x0419, Relaxed);
+        let mut s = Settings { speech: "en".into(), translate: "ru".into(), ..Settings::default() };
+        assert_eq!(s.speech(), "en");
+        set_speech(&mut s, "layout");
+        assert_eq!((s.speech(), s.target(), s.translation_enabled()), ("ru", None, true));
+        DICTATION_LAYOUT.store(0x0422, Relaxed);
+        assert_eq!((s.speech(), s.target()), ("uk", Some("ru")));
+        DICTATION_LAYOUT.store(0x0407, Relaxed);
+        assert_eq!(s.speech(), "en");
+        set_speech(&mut s, "ru");
+        assert!(!s.follow_layout && s.speech() == "ru");
+        DICTATION_LAYOUT.store(old, Relaxed);
+    }
+
     use super::*;
 
     /// Печатает в собственное поле ввода; на секунду забирает фокус. Запускать вручную:

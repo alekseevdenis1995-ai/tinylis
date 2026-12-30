@@ -49,6 +49,7 @@ struct Draft {
     id: u32,
     target: isize,
     text: String,
+    source: &'static str,
     lang: &'static str,
     reply: mpsc::Sender<(String, bool)>,
 }
@@ -64,10 +65,10 @@ pub fn cancel_review() {
     DRAFT.lock().unwrap().take();
 }
 
-pub fn review(text: String, lang: &'static str, target: isize) -> Option<(String, bool)> {
+pub fn review(text: String, source: &'static str, lang: &'static str, target: isize) -> Option<(String, bool)> {
     let (reply, result) = mpsc::channel();
     let id = NEXT.fetch_add(1, Relaxed);
-    *DRAFT.lock().unwrap() = Some(Draft { id, target, text, lang, reply });
+    *DRAFT.lock().unwrap() = Some(Draft { id, target, text, source, lang, reply });
     os::open_review();
     result.recv().ok()
 }
@@ -90,7 +91,12 @@ pub struct Page {
 impl Page {
     pub fn pending(&self) {
         self.call("release", &update::state());
-        let draft = DRAFT.lock().unwrap().as_ref().map(|d| (d.id, d.text.clone(), d.lang, d.target == 0));
+        #[cfg(windows)]
+        {
+            let s = settings::get();
+            self.call("speechMode", &(s.speech, s.follow_layout));
+        }
+        let draft = DRAFT.lock().unwrap().as_ref().map(|d| (d.id, d.text.clone(), d.lang, d.target == 0, d.source));
         if let Some(draft) = draft {
             self.call("review", &draft);
         }

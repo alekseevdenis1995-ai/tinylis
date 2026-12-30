@@ -201,6 +201,7 @@
 
   <section id="speech" hidden>
     <h1 data-t="speech"></h1>
+    <div class="row" id="followRow" hidden><label for="follow"><span class="name" data-t="follow"></span><span class="hint" data-t="followHint"></span></label><div class="switch"><input id="follow" type="checkbox" role="switch"><span></span></div></div>
     <div class="row"><div><span class="name" id="l-speech" data-t="lang"></span><span class="hint" data-t="langHint"></span></div><div class="pick" data-pick="speech" role="radiogroup" aria-labelledby="l-speech"></div></div>
     <div class="row"><label for="translate"><span class="name" data-t="translate"></span><span class="hint" id="translateHint"></span></label><select id="translate"></select></div>
     <div class="row" id="alwaysRow"><label for="translate_always"><span class="name" data-t="always"></span><span class="hint" data-t="alwaysHint"></span></label><div class="switch"><input id="translate_always" type="checkbox" role="switch"><span></span></div></div>
@@ -293,6 +294,7 @@ const T = {
     s3: 'Сделай под себя', s3Text: 'Плашка видна только во время диктовки',
     s4: 'Всё готово', s4Text: 'Скажи «новая строка», чтобы перенести текст, и «удали последнее», чтобы убрать диктовку. Настройки открываются щелчком по значку у часов',
     lang: 'Язык речи', langHint: 'Имена и термины можно добавить в словарь',
+    follow: 'По раскладке Windows', followHint: 'Язык определяется в начале записи. Поддерживаются русский, английский и украинский.', fallback: 'Запасной язык', fallbackHint: 'Для других раскладок и окон, где язык определить не удалось',
     translate: 'Переводить на', noTranslate: 'Не переводить', translateOff: 'Говоришь на одном языке, вставляется на другом',
     translateHow: (k, hold, always) => `Перед переводом можно исправить текст. ${hold ? `Быстро нажми ${k} два раза и на втором держи` : `Нажми ${k} два раза подряд`}, чтобы ${always ? 'вставить оригинал' : 'перевести'}.`,
     translateLoad: n => `Скачиваю язык${n ? `, ${n} МБ` : ''}. Дальше интернет не нужен`, translateFail: 'Язык не скачался. Проверь интернет и выбери его снова',
@@ -344,6 +346,7 @@ const T = {
     s3: 'Make it yours', s3Text: 'The indicator is only visible while you dictate',
     s4: 'All set', s4Text: 'Say “new line” to break the text and “delete that” to remove a dictation. Click the icon near the clock to open settings',
     lang: 'Speech language', langHint: 'Names and terms can be added to the dictionary',
+    follow: 'Follow Windows keyboard layout', followHint: 'Uses the layout at the start of dictation. Supports Russian, English and Ukrainian.', fallback: 'Fallback language', fallbackHint: 'Used when the layout is unavailable or unsupported',
     translate: 'Translate to', noTranslate: 'Don’t translate', translateOff: 'Speak one language, insert another',
     translateHow: (k, hold, always) => `You can edit the text before translation. ${hold ? `Quickly press ${k} twice and hold the second time` : `Press ${k} twice in a row`} to ${always ? 'insert the original' : 'translate'}.`,
     translateLoad: n => `Downloading the language${n ? `, ${n} MB` : ''}. After that no internet is needed`, translateFail: 'The language was not downloaded. Check the internet and pick it again',
@@ -486,11 +489,11 @@ function put(name, value) {
   S[name] = value;
   render();
   post({ cmd: 'set', settings: S });
-  if (name === 'speech' || name === 'translate') post({ cmd: 'lang' });
+  if (name === 'speech' || name === 'translate' || name === 'follow_layout') post({ cmd: 'lang' });
 }
 
 let draftId = null, previousFocus = null;
-function review([id, text, lang, copy]) {
+function review([id, text, lang, copy, source = S.speech]) {
   if (draftId === id) return;
   draftId = id;
   post({ cmd: 'meter', on: false });
@@ -498,7 +501,7 @@ function review([id, text, lang, copy]) {
   previousFocus = document.activeElement;
   const t = T[S.ui] || T.ru;
   const language = code => langs.find(l => l[0] === code)?.[S.ui === 'en' ? 2 : 1] || code;
-  $('reviewLang').textContent = [S.speech, lang].map(language).map(n => n[0].toUpperCase() + n.slice(1)).join(' → ');
+  $('reviewLang').textContent = [source, lang].map(language).map(n => n[0].toUpperCase() + n.slice(1)).join(' → ');
   $('destination').textContent = copy ? t.reviewCopy.replace('⌘V', MAC ? '⌘V' : 'Ctrl+V') : t.reviewTarget;
   document.body.toggleAttribute('data-review', true);
   $('review').hidden = false;
@@ -527,6 +530,8 @@ function resumeMeter() {
 }
 
 function build() {
+  $('followRow').hidden = MAC;
+  $('follow').onchange = e => put('follow_layout', e.target.checked);
   $('record').onclick = () => {
     if (!recording) $('tryState').textContent = (T[S.ui] || T.ru).starting;
     post({ cmd: 'dictate' });
@@ -746,8 +751,13 @@ function render() {
   release(offer);
   $('tryHint').textContent = permissions.keyboard === 'menu' ? t.menu : t.tryHint(t.how(dictationKey(t), S.toggle));
   $('font').value = S.font;
-  const to = langs.some(l => l[0] === S.translate && l[0] !== S.speech) ? S.translate : '';
-  $('translate').replaceChildren(new Option(t.noTranslate, ''), ...langs.filter(l => l[0] !== S.speech).map(l => { const n = l[S.ui === 'en' ? 2 : 1]; return new Option(n[0].toUpperCase() + n.slice(1), l[0]); }));
+  const follow = !MAC && !!S.follow_layout;
+  $('follow').checked = follow;
+  $('l-speech').textContent = follow ? t.fallback : t.lang;
+  $('l-speech').nextElementSibling.textContent = follow ? t.fallbackHint : t.langHint;
+  const targets = langs.filter(l => follow || l[0] !== S.speech);
+  const to = targets.some(l => l[0] === S.translate) ? S.translate : '';
+  $('translate').replaceChildren(new Option(t.noTranslate, ''), ...targets.map(l => { const n = l[S.ui === 'en' ? 2 : 1]; return new Option(n[0].toUpperCase() + n.slice(1), l[0]); }));
   $('translate').value = to;
   $('alwaysRow').hidden = !to;
   translation(to);
@@ -818,6 +828,13 @@ const GLOW = { coral: '#ff6b5e', blue: '#5aa9ff', green: '#4fcf8a', violet: '#b3
 const app = {
   release,
   review,
+  speechMode([speech, follow]) {
+    if (MAC || !keys.length || (S.speech === speech && S.follow_layout === follow)) return;
+    S.speech = speech;
+    S.follow_layout = follow;
+    render();
+    post({ cmd: 'lang' });
+  },
   init(d) {
     ({ settings: S, keys, tricks, extra, mics, missing, langs, version } = d);
     const fonts = d.fonts.includes(S.font) ? d.fonts : [S.font, ...d.fonts];

@@ -81,7 +81,13 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        let recorded = record(&rx);
+        let settings = settings::get();
+        #[cfg(windows)]
+        if settings.follow_layout {
+            os::capture_layout(target);
+            if settings.target().is_some() { translate::prepare(); }
+        }
+        let recorded = record(&rx, &settings);
         keys::recording_ended();
         os::tray_recording(false);
         let pcm = match recorded {
@@ -98,7 +104,6 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
             }
         };
         show(Status::Working);
-        let settings = settings::get();
         let mut dict = Dict::parse(&dict::read());
         if settings.brands {
             dict = dict.with_brands();
@@ -117,7 +122,7 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
                 return text;
             };
             show(Status::Hidden);
-            let Some((text, translate)) = ui::review(text, lang, target) else {
+            let Some((text, translate)) = ui::review(text, settings.speech(), lang, target) else {
                 cancelled = true;
                 return String::new();
             };
@@ -156,8 +161,7 @@ fn worker(rx: Receiver<Cmd>, models: &Models) {
 }
 
 /// Пишет до команды «стоп». None - отмена.
-fn record(rx: &Receiver<Cmd>) -> os::Result<Option<Vec<f32>>> {
-    let s = settings::get();
+fn record(rx: &Receiver<Cmd>, s: &settings::Settings) -> os::Result<Option<Vec<f32>>> {
     overlay::set_translating(s.target().is_some() && s.translate_always);
     overlay::set_level(0.0);
     os::tray_recording(true);
@@ -187,7 +191,7 @@ fn record(rx: &Receiver<Cmd>) -> os::Result<Option<Vec<f32>>> {
         match rx.try_recv() {
             Ok(Cmd::Stop) => break,
             Ok(Cmd::Cancel) => return Ok(None),
-            Ok(Cmd::Translate) => overlay::set_translating(!overlay::translating()),
+            Ok(Cmd::Translate) => overlay::set_translating(s.target().is_some() && !overlay::translating()),
             _ => {}
         }
     }

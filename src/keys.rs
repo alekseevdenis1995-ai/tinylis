@@ -52,7 +52,7 @@ pub fn init(s: &Settings) -> Receiver<Cmd> {
     TX.set(tx).ok();
     KEY.store(s.key_code(), Relaxed);
     TOGGLE.store(s.toggle, Relaxed);
-    TRANSLATE.store(s.target().is_some(), Relaxed);
+    TRANSLATE.store(s.translation_enabled(), Relaxed);
     tricks(s);
     rx
 }
@@ -475,7 +475,7 @@ pub fn apply(s: &Settings) {
         RECORDING.store(false, Relaxed);
         send(Cmd::Cancel);
     }
-    TRANSLATE.store(s.target().is_some(), Relaxed);
+    TRANSLATE.store(s.translation_enabled(), Relaxed);
     tricks(s);
 }
 

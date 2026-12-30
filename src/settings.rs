@@ -15,6 +15,8 @@ pub struct Settings {
     pub ui: String,
     /// Язык речи: ru, en, uk.
     pub speech: String,
+    #[cfg(windows)]
+    pub follow_layout: bool,
     /// Клавиша из [`KEYS`] или [`EXTRA`].
     pub key: String,
     /// Нажать - начать, нажать ещё раз - закончить.
@@ -63,6 +65,8 @@ impl Default for Settings {
         Settings {
             ui: "ru".into(),
             speech: "ru".into(),
+            #[cfg(windows)]
+            follow_layout: false,
             key: KEYS[0].0.into(),
             toggle: false,
             no_dot: false,
@@ -181,8 +185,14 @@ impl Settings {
     }
 
     /// Язык речи; незнакомое значение из файла не должно ронять распознавание.
-    pub fn speech(&self) -> &str {
-        if ["ru", "en", "uk"].contains(&self.speech.as_str()) { &self.speech } else { "ru" }
+    pub fn speech(&self) -> &'static str {
+        #[cfg(windows)]
+        if self.follow_layout && let Some(lang) = os::dictation_language() { return lang; }
+        match self.speech.as_str() {
+            "en" => "en",
+            "uk" => "uk",
+            _ => "ru",
+        }
     }
 
     /// Язык перевода, если он выбран и отличается от языка речи.
@@ -190,9 +200,15 @@ impl Settings {
         translate::LANGS.iter().map(|l| l.0).find(|&l| l == self.translate && l != self.speech())
     }
 
+    pub fn translation_enabled(&self) -> bool {
+        #[cfg(windows)]
+        if self.follow_layout { return translate::LANGS.iter().any(|l| l.0 == self.translate); }
+        self.target().is_some()
+    }
+
     /// Язык, на котором пишут, кроме английского.
     pub fn native(&self) -> &'static str {
-        if self.speech == "uk" { "uk" } else { "ru" }
+        if self.speech() == "uk" { "uk" } else { "ru" }
     }
 
     pub fn app(&self, name: &str) -> Option<&App> {
