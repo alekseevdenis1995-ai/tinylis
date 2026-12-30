@@ -153,6 +153,25 @@ impl Double {
 
 /// Разбирает нажатие или отпускание. true - другим программам его не показывать.
 pub fn pressed(code: u32, down: bool) -> bool {
+    handle(code, down, true)
+}
+
+#[cfg(target_os = "macos")]
+pub fn listen_only(code: u32, down: bool) {
+    handle(code, down, false);
+}
+
+#[cfg(target_os = "macos")]
+pub fn shortcut(down: bool) {
+    handle(KEY.load(Relaxed), down, false);
+}
+
+#[cfg(target_os = "macos")]
+pub fn from_menu(recording: bool) {
+    send(if recording { Cmd::Stop } else { Cmd::Start(0) });
+}
+
+fn handle(code: u32, down: bool, tricks: bool) -> bool {
     if caught(code, down, Instant::now()) {
         return true;
     }
@@ -190,7 +209,7 @@ pub fn pressed(code: u32, down: bool) -> bool {
         send(Cmd::Cancel);
     }
     if code != hot {
-        return trick(code, down);
+        return tricks && trick(code, down);
     }
     // Ctrl нужен другим программам, а F9 или Caps Lock в них попадать не должны
     !os::is_modifier(hot)
