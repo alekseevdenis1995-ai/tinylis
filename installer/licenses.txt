@@ -38,6 +38,7 @@ objc2 0.6.5: MIT
 objc2-app-kit 0.3.2: Zlib OR Apache-2.0 OR MIT
 objc2-application-services 0.3.2: Zlib OR Apache-2.0 OR MIT
 objc2-audio-toolbox 0.3.2: Zlib OR Apache-2.0 OR MIT
+objc2-av-foundation 0.3.2: Zlib OR Apache-2.0 OR MIT
 objc2-cloud-kit 0.3.2: Zlib OR Apache-2.0 OR MIT
 objc2-core-audio 0.3.2: Zlib OR Apache-2.0 OR MIT
 objc2-core-audio-types 0.3.2: Zlib OR Apache-2.0 OR MIT
@@ -72,8 +73,8 @@ simd-adler32 0.3.10: MIT
 sirocco 0.4.3: MIT OR Apache-2.0
 smallvec 1.16.7: MIT OR Apache-2.0
 stable_deref_trait 1.2.1: MIT OR Apache-2.0
-syn 3.0.12: MIT OR Apache-2.0
 syn 2.0.119: MIT OR Apache-2.0
+syn 3.0.12: MIT OR Apache-2.0
 synstructure 0.14.0: MIT
 thiserror 2.0.27: MIT OR Apache-2.0
 thiserror-impl 2.0.27: MIT OR Apache-2.0
