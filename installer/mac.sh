@@ -3,6 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+identity=${TINYLIS_SIGN_IDENTITY:-}
+profile=${TINYLIS_NOTARY_PROFILE:-}
+if [[ -n "$identity" && -z "$profile" || -z "$identity" && -n "$profile" ]]; then
+  echo "Для выпуска укажи и TINYLIS_SIGN_IDENTITY, и TINYLIS_NOTARY_PROFILE." >&2
+  exit 1
+fi
+
 if ! xcode-select -p >/dev/null 2>&1; then
   echo "Нужны инструменты Apple. Сейчас откроется окно установки: дождись конца и запусти сборку снова."
   xcode-select --install
@@ -65,12 +72,36 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 
-# подпись без сертификата: без неё программа на Apple Silicon не запустится
-codesign --force --sign - "$app"
+if [ -n "$identity" ]; then
+  cat > target/entitlements.plist <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>com.apple.security.device.audio-input</key><true/>
+</dict></plist>
+PLIST
+  codesign --force --sign "$identity" --timestamp --options runtime --entitlements target/entitlements.plist "$app"
+else
+  echo "Локальная сборка без Developer ID. При первом запуске macOS может запросить подтверждение."
+  codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
 
 ln -s /Applications "$stage/Applications"
 # размер с запасом: сам hdiutil его занижает, и файлы не помещаются. Готовый образ сжат, пустое место в нём ничего не весит
-hdiutil create -volname tinylis -srcfolder "$stage" -fs HFS+ -size 400m -ov -format UDZO dist/tinylis.dmg
+dmg=target/tinylis.dmg
+hdiutil create -volname tinylis -srcfolder "$stage" -fs HFS+ -size 400m -ov -format UDZO "$dmg"
+if [ -n "$identity" ]; then
+  codesign --sign "$identity" --timestamp "$dmg"
+  xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait --output-format plist > target/notary.plist
+  if [ "$(plutil -extract status raw target/notary.plist)" != Accepted ]; then
+    plutil -p target/notary.plist >&2
+    exit 1
+  fi
+  xcrun stapler staple "$dmg"
+  xcrun stapler validate "$dmg"
+  spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+fi
+mv "$dmg" dist/tinylis.dmg
 echo "Готово: dist/tinylis.dmg"
 [ -n "${CI:-}" ] || open dist/tinylis.dmg
