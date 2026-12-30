@@ -294,7 +294,7 @@ const T = {
     s4: 'Всё готово', s4Text: 'Скажи «новая строка», чтобы перенести текст, и «удали последнее», чтобы убрать диктовку. Настройки открываются щелчком по значку у часов',
     lang: 'Язык речи', langHint: 'Имена и термины можно добавить в словарь',
     translate: 'Переводить на', noTranslate: 'Не переводить', translateOff: 'Говоришь на одном языке, вставляется на другом',
-    translateHow: (k, hold, always) => `${hold ? `Быстро нажми ${k} два раза и на втором держи` : `Нажми ${k} два раза подряд`}: вставится ${always ? 'без перевода' : 'перевод'}`,
+    translateHow: (k, hold, always) => `Перед переводом можно исправить текст. ${hold ? `Быстро нажми ${k} два раза и на втором держи` : `Нажми ${k} два раза подряд`}, чтобы ${always ? 'вставить оригинал' : 'перевести'}.`,
     translateLoad: n => `Скачиваю язык${n ? `, ${n} МБ` : ''}. Дальше интернет не нужен`, translateFail: 'Язык не скачался. Проверь интернет и выбери его снова',
     always: 'Переводить сразу', alwaysHint: 'Перевод с одного нажатия, а с двух текст останется как есть',
     undo: 'Убрать последнюю диктовку', undoHint: 'Работает, пока после неё ничего не нажато',
@@ -345,7 +345,7 @@ const T = {
     s4: 'All set', s4Text: 'Say “new line” to break the text and “delete that” to remove a dictation. Click the icon near the clock to open settings',
     lang: 'Speech language', langHint: 'Names and terms can be added to the dictionary',
     translate: 'Translate to', noTranslate: 'Don’t translate', translateOff: 'Speak one language, insert another',
-    translateHow: (k, hold, always) => `${hold ? `Quickly press ${k} twice and hold the second time` : `Press ${k} twice in a row`} to insert ${always ? 'the original' : 'a translation'}`,
+    translateHow: (k, hold, always) => `You can edit the text before translation. ${hold ? `Quickly press ${k} twice and hold the second time` : `Press ${k} twice in a row`} to ${always ? 'insert the original' : 'translate'}.`,
     translateLoad: n => `Downloading the language${n ? `, ${n} MB` : ''}. After that no internet is needed`, translateFail: 'The language was not downloaded. Check the internet and pick it again',
     always: 'Translate right away', alwaysHint: 'One press translates, two presses keep the original',
     undo: 'Remove the last dictation', undoHint: 'Works until you press anything else',
@@ -493,12 +493,13 @@ let draftId = null, previousFocus = null;
 function review([id, text, lang, copy]) {
   if (draftId === id) return;
   draftId = id;
+  post({ cmd: 'meter', on: false });
   binding = null;
   previousFocus = document.activeElement;
   const t = T[S.ui] || T.ru;
   const language = code => langs.find(l => l[0] === code)?.[S.ui === 'en' ? 2 : 1] || code;
   $('reviewLang').textContent = [S.speech, lang].map(language).map(n => n[0].toUpperCase() + n.slice(1)).join(' → ');
-  $('destination').textContent = copy ? t.reviewCopy : t.reviewTarget;
+  $('destination').textContent = copy ? t.reviewCopy.replace('⌘V', MAC ? '⌘V' : 'Ctrl+V') : t.reviewTarget;
   document.body.toggleAttribute('data-review', true);
   $('review').hidden = false;
   $('source').value = text;
@@ -516,6 +517,13 @@ function finishReview(action) {
   document.body.toggleAttribute('data-review', false);
   previousFocus?.focus({ preventScroll: true });
   post({ cmd: 'review', id, action, text });
+  setTimeout(resumeMeter, 250);
+}
+
+function resumeMeter() {
+  if (draftId === null && document.hasFocus() && (page === 'mic' || page === 'welcome' && step === 0)) {
+    post({ cmd: 'meter', on: true });
+  }
 }
 
 function build() {
@@ -577,7 +585,7 @@ function build() {
     $('download').disabled = true;
     post({ cmd: 'download', version: offer[0] });
   };
-  onfocus = () => { refresh(); post({ cmd: 'updates' }); };
+  onfocus = () => { refresh(); post({ cmd: 'updates' }); resumeMeter(); };
   for (const b of document.querySelectorAll('[data-bind]')) b.onclick = () => { bindSaid = {}; binding = binding === b.dataset.bind ? null : b.dataset.bind; render(); if (binding) wait(); };
   $('tour').onclick = () => tour(0);
   $('skip').onclick = leave;

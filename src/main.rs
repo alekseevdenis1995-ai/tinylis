@@ -194,6 +194,10 @@ fn record(rx: &Receiver<Cmd>) -> os::Result<Option<Vec<f32>>> {
     // клавишу часто отпускают на последнем слоге
     std::thread::sleep(Duration::from_millis(150));
     mic.read(&mut pcm)?;
+    #[cfg(target_os = "macos")]
+    if pcm.is_empty() && last_sound.elapsed() >= Duration::from_secs(1) {
+        return Err(s.say("от микрофона нет данных", "no microphone data").into());
+    }
     Ok(Some(pcm))
 }
 

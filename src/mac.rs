@@ -201,7 +201,8 @@ pub fn run(worker: impl FnOnce(Receiver<Cmd>) + Send + 'static) -> Result<()> {
     std::thread::spawn(move || worker(rx));
     let missing = access();
     refresh_tray();
-    if first || missing.mic.is_some() || missing.keyboard != "full" {
+    let configured = missing.keyboard == "full" || missing.keyboard == "shortcut" && settings::get().key == "system";
+    if first || missing.mic.is_some() || !configured {
         open();
     }
     if first && !missing.trusted {

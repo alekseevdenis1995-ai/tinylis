@@ -90,8 +90,9 @@ pub struct Page {
 impl Page {
     pub fn pending(&self) {
         self.call("release", &update::state());
-        if let Some(draft) = DRAFT.lock().unwrap().as_ref() {
-            self.call("review", &(draft.id, &draft.text, draft.lang, draft.target == 0));
+        let draft = DRAFT.lock().unwrap().as_ref().map(|d| (d.id, d.text.clone(), d.lang, d.target == 0));
+        if let Some(draft) = draft {
+            self.call("review", &draft);
         }
     }
 
