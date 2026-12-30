@@ -72,8 +72,8 @@ enum Bind {
     Off,
     /// Ждём нажатия: для исправления и отмены (true) или для диктовки. Окно продлевает срок, пока открыто.
     Wait(bool, Instant),
-    /// Нажали: что это за клавиша и её код.
-    Got(&'static str, u32, Instant),
+    /// Код нужен, только пока назначаемую клавишу держат.
+    Got(&'static str, Option<u32>, Instant),
     /// Ждём, пока её отпустят, чтобы удержание не начало диктовку.
     Release(u32),
 }
@@ -87,7 +87,11 @@ pub fn bind(trick: bool) -> Option<&'static str> {
         Bind::Got(name, code, _) => Some((name, code)),
         _ => None,
     };
-    *bind = got.map_or(Bind::Wait(trick, Instant::now() + Duration::from_millis(500)), |g| Bind::Release(g.1));
+    *bind = match got {
+        Some((_, Some(code))) => Bind::Release(code),
+        Some((_, None)) => Bind::Off,
+        None => Bind::Wait(trick, Instant::now() + Duration::from_millis(500)),
+    };
     got.map(|g| g.0)
 }
 
@@ -103,11 +107,16 @@ fn caught(code: u32, down: bool, now: Instant) -> bool {
                     os::KEYS.iter().chain(os::EXTRA).find(|k| k.1 == code)
                 };
                 let name = if code == os::ESC { "esc" } else { row.map_or("no", |k| k.0) };
-                *bind = Bind::Got(name, code, until);
+                *bind = Bind::Got(name, Some(code), until);
             }
             down
         }
-        Bind::Got(_, _, until) if now < until => true,
+        Bind::Got(name, held, until) if now < until => {
+            if !down && held == Some(code) {
+                *bind = Bind::Got(name, None, until);
+            }
+            true
+        }
         Bind::Release(held) if held == code => {
             if !down {
                 *bind = Bind::Off;
@@ -421,6 +430,10 @@ mod tests {
         assert_eq!(bind(false), Some("f7"));
         assert!(caught(f7, true, now) && caught(f7, false, now), "удержание и отпускание никому не видны");
         assert!(!caught(f7, true, now), "дальше клавиша обычная");
+        bind(false);
+        assert!(caught(f7, true, now) && caught(f7, false, now));
+        assert_eq!(bind(false), Some("f7"));
+        assert!(!caught(f7, true, now), "клавишу отпустили до ответа окну, следующее нажатие должно сработать");
         for (trick, code, name) in [(true, os::RIGHT_SHIFT, "shift2"), (false, os::RIGHT_SHIFT, "no"), (true, os::ESC, "esc"), (false, 0xFFFF, "no")] {
             bind(trick);
             caught(code, true, now);
