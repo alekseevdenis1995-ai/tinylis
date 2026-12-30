@@ -381,6 +381,17 @@ pub fn recording_ended() {
     RECORDING.store(false, Relaxed);
 }
 
+#[cfg(target_os = "macos")]
+pub fn reset() {
+    HELD.store(false, Relaxed);
+    RECORDING.store(false, Relaxed);
+    TRICK_HELD.store(false, Relaxed);
+    *DOUBLE.lock().unwrap() = Double { down: None, tapped: None };
+    *BIND.lock().unwrap() = Bind::Off;
+    clicked();
+    send(Cmd::Cancel);
+}
+
 /// Подхватывает изменённые настройки. Идущая запись отменяется, если сменилась клавиша или режим.
 pub fn apply(s: &Settings) {
     let key = KEY.swap(s.key_code(), Relaxed) != s.key_code();

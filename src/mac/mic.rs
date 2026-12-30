@@ -5,6 +5,7 @@ use std::ptr::{NonNull, null, null_mut};
 use std::sync::Mutex;
 
 use objc2_audio_toolbox::*;
+use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 use objc2_core_audio::*;
 use objc2_core_audio_types::*;
 use objc2_core_foundation::{CFRetained, CFString};
@@ -13,6 +14,20 @@ use super::Result;
 
 /// Отсчётов в одном буфере: 20 мс.
 const FRAMES: u32 = tinyasr::SAMPLE_RATE / 50;
+
+pub fn access() -> Option<&'static str> {
+    let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(AVMediaTypeAudio.unwrap()) };
+    match status {
+        AVAuthorizationStatus::Authorized => None,
+        AVAuthorizationStatus::NotDetermined => Some("requestMic"),
+        _ => Some("microphone"),
+    }
+}
+
+pub fn request() {
+    let done = block2::RcBlock::new(|_: objc2::runtime::Bool| {});
+    unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(AVMediaTypeAudio.unwrap(), &done) };
+}
 
 fn check(status: i32, what: &str) -> Result<()> {
     if status == 0 { Ok(()) } else { Err(format!("{what}: {status}")) }
@@ -57,6 +72,9 @@ pub struct Mic {
 impl Mic {
     /// Выбранный микрофон, а если его отключили или не выбирали - тот, что выбран в macOS.
     pub fn open(id: &str) -> Result<Mic> {
+        if access().is_some() {
+            return Err("нет доступа к микрофону".into());
+        }
         if mics().is_empty() {
             return Err("микрофонов нет".into());
         }

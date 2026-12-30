@@ -35,7 +35,7 @@ impl HasWindowHandle for Host {
     }
 }
 
-fn page(work: impl FnOnce(&mut Page)) {
+pub(super) fn page(work: impl FnOnce(&mut Page)) {
     OPEN.with_borrow_mut(|open| {
         if let Some(open) = open {
             work(&mut open.page);

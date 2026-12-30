@@ -12,6 +12,8 @@ use crate::{dict, history, keys, overlay, translate, update};
 #[serde(tag = "cmd", rename_all = "lowercase")]
 enum Ask {
     Ready,
+    #[cfg(target_os = "macos")]
+    Grant,
     Set { settings: Settings },
     Autostart { on: bool },
     Dict { rows: Vec<(String, String)> },
@@ -58,6 +60,8 @@ impl Page {
 
     fn answer(&mut self, ask: Ask) {
         match ask {
+            #[cfg(target_os = "macos")]
+            Ask::Grant => os::grant(),
             Ask::Ready => {
                 let names = |keys: &[Key]| keys.iter().map(|&(id, _, ru, en)| (id, ru, en)).collect::<Vec<_>>();
                 self.call("init", &serde_json::json!({
@@ -73,6 +77,8 @@ impl Page {
                     "langs": translate::LANGS.map(|l| (l.0, l.1, l.2)),
                     "rows": dict::rows(&dict::read()),
                 }));
+                #[cfg(target_os = "macos")]
+                self.call("access", &os::access());
                 os::reveal(&self.window);
                 let _ = self.web.focus();
             }

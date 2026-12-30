@@ -186,29 +186,24 @@ pub fn run(worker: impl FnOnce(Receiver<Cmd>) + Send + 'static) -> Result<()> {
     ITEM.with(|i| i.set(item).ok());
     tray(false);
 
-    std::thread::spawn(move || {
-        // первый звук вызывает системный вопрос о микрофоне, лучше сейчас, чем посреди фразы
-        if first {
-            drop(Mic::open(""));
-        }
-        worker(rx)
-    });
-    if !listen() {
-        // macOS сама показывает окно с кнопкой, которая ведёт в нужный раздел настроек
+    std::thread::spawn(move || worker(rx));
+    let missing = access();
+    if first || missing.is_some() {
+        open();
+    }
+    if missing == Some("accessibility") {
         unsafe {
             let ask = CFDictionary::from_slices(&[kAXTrustedCheckOptionPrompt], &[CFBoolean::new(true)]);
             AXIsProcessTrustedWithOptions(Some(ask.as_opaque()));
         }
-        // как только доступ дадут, клавиша заработает без перезапуска
-        every(1.0, true, |timer| {
-            if listen() {
-                timer.invalidate();
-            }
-        });
     }
-    if first {
-        open();
-    }
+    let previous = std::cell::Cell::new(missing);
+    every(1.0, true, move |_| {
+        let missing = access();
+        if previous.replace(missing) != missing {
+            window::page(|page| page.call("access", &missing));
+        }
+    });
     app.run();
     Ok(())
 }
@@ -323,7 +318,35 @@ fn edit_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     bar
 }
 
-/// Начинает слушать клавиатуру. false - пользователь ещё не дал доступ в «Универсальном доступе».
+pub fn access() -> Option<&'static str> {
+    let trusted = unsafe { AXIsProcessTrusted() };
+    let active = TAP.with_borrow(|tap| tap.as_ref().is_some_and(|t| t.is_valid() && CGEvent::tap_is_enabled(t)));
+    if !trusted || !active {
+        if let Some(tap) = TAP.take() {
+            tap.invalidate();
+            keys::reset();
+        }
+        if !trusted {
+            return Some("accessibility");
+        }
+        if !listen() {
+            return Some("keyboard");
+        }
+    }
+    mic::access()
+}
+
+pub fn grant() {
+    let pane = match access() {
+        Some("requestMic") => return mic::request(),
+        Some("microphone") => "Privacy_Microphone",
+        Some("keyboard") if !CGPreflightListenEventAccess() => "Privacy_ListenEvent",
+        Some(_) => "Privacy_Accessibility",
+        None => return,
+    };
+    let _ = Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}")).spawn();
+}
+
 fn listen() -> bool {
     let events = [
         CGEventType::KeyDown,
@@ -335,15 +358,16 @@ fn listen() -> bool {
     ];
     let events = events.iter().fold(0, |all, e| all | 1u64 << e.0);
     let tap = unsafe {
-        if !AXIsProcessTrusted() {
-            return false;
-        }
         CGEvent::tap_create(CGEventTapLocation::SessionEventTap, CGEventTapPlacement::HeadInsertEventTap, CGEventTapOptions::Default, events, Some(on_key), std::ptr::null_mut())
     };
     let Some(tap) = tap else { return false };
-    let source = CFMachPort::new_run_loop_source(None, Some(&tap), 0);
-    CFRunLoop::main().expect("цикл событий").add_source(source.as_deref(), unsafe { kCFRunLoopCommonModes });
+    let Some(source) = CFMachPort::new_run_loop_source(None, Some(&tap), 0) else { return false };
+    CFRunLoop::main().expect("цикл событий").add_source(Some(&source), unsafe { kCFRunLoopCommonModes });
     CGEvent::tap_enable(&tap, true);
+    if !CGEvent::tap_is_enabled(&tap) {
+        tap.invalidate();
+        return false;
+    }
     TAP.set(Some(tap));
     show(Status::Hello);
     true
