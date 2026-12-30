@@ -177,6 +177,7 @@ mod tests {
         use windows::Win32::UI::WindowsAndMessaging::*;
         use windows::core::w;
         const EM_SETSEL: u32 = 0x00b1;
+        const EM_REPLACESEL: u32 = 0x00c2;
         unsafe {
             let library = LoadLibraryExW(w!("msftedit.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).unwrap();
             let style = WS_POPUP | WINDOW_STYLE(ES_MULTILINE as u32);
@@ -190,13 +191,21 @@ mod tests {
                 let flag = field.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, true).unwrap();
                 assert!(explicitly_unprotected(&flag));
                 let pattern: IUIAutomationTextPattern = field.GetCurrentPatternAs(UIA_TextPatternId).unwrap();
-                for (start, end, expected, selected) in [(14, 14, "ghbdtn,  ", false), (5, 11, "ghbdtn", true)] {
+                for (start, end, expected, selected) in [(5, 11, "ghbdtn", true), (14, 14, "ghbdtn,  ", false)] {
                     SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(end)));
                     let original = selection(&pattern).unwrap();
                     let (range, text, explicit) = correction_range(&original).unwrap();
                     assert_eq!((text.as_str(), explicit), (expected, selected));
                     assert_eq!(text_of(&range, 64).as_deref(), Some(expected));
                     assert!(original.Compare(&selection(&pattern).unwrap()).unwrap().as_bool());
+                    if !selected {
+                        range.Select().unwrap();
+                        assert!(range.Compare(&selection(&pattern).unwrap()).unwrap().as_bool());
+                        let (fixed, _) = crate::layout::correction(&text, false, false).unwrap();
+                        let wide = HSTRING::from(fixed);
+                        SendMessageW(edit, EM_REPLACESEL, None, Some(LPARAM(wide.as_ptr() as isize)));
+                        assert_eq!(super::super::title(handle), "test привет,  next");
+                    }
                 }
                 drop((pattern, field, ui));
                 CoUninitialize();

@@ -31,7 +31,7 @@ pub fn before_caret(mut previous: impl FnMut(usize) -> Option<Option<char>>) -> 
         let Some(c) = previous(distance)? else { break };
         if c.is_ascii_alphabetic() || ('\u{400}'..'\u{530}').contains(&c) {
             found = true;
-        } else if found || !" .,!?…:;".contains(c) {
+        } else if !"`[];',.{}:<>".contains(c) && (found || !" !?…".contains(c)) {
             if c.is_alphanumeric() || c == '_' { return None; }
             break;
         }
@@ -42,7 +42,13 @@ pub fn before_caret(mut previous: impl FnMut(usize) -> Option<Option<char>>) -> 
 }
 
 pub fn correction(text: &str, selected: bool, ukrainian: bool) -> Option<(String, bool)> {
-    let word = if selected { text } else { text.trim_end_matches(|c| " .,!?…:;".contains(c)) };
+    let word = if selected {
+        text
+    } else {
+        let token = text.trim_end_matches([' ', '!', '?', '…']);
+        let core = token.trim_end_matches(['.', ',', ':', ';']);
+        if core.contains([',', '.']) { token } else { core }
+    };
     if word.trim().is_empty() { return None; }
     let (mut new, cyrillic) = swap(word, ukrainian);
     if new == word { return None; }
@@ -87,6 +93,9 @@ mod tests {
             correction(&word, false, false).map(|p| p.0)
         };
         assert_eq!(fix("ghbdtn").as_deref(), Some("привет"));
+        assert_eq!(fix("cgfcb,j").as_deref(), Some("спасибо"));
+        assert_eq!(fix("k.,k. ").as_deref(), Some("люблю "));
+        assert_eq!(fix("[jhjij").as_deref(), Some("хорошо"));
         assert_eq!(fix("другое Ghbdtn,  ").as_deref(), Some("Привет,  "));
         assert_eq!(fix("🙂 руддщ!").as_deref(), Some("hello!"));
         for text in ["", "слово\n ", "   ", "123abc", "abc123", &"x".repeat(65)] {
